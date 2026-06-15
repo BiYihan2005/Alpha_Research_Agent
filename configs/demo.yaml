@@ -1,0 +1,28 @@
+project:
+  name: "Alpha Research Agent"
+  mode: "demo"
+
+llm:
+  provider: "deepseek"
+  model: "deepseek-v4-flash"
+  base_url: "https://api.deepseek.com"
+  temperature: 0.3
+  max_tokens: 4096
+
+data:
+  source: "sample_csv"
+  path: "data_sample/ohlcv_sample.csv"
+  date_col: "date"
+  asset_col: "asset"
+
+evaluation:
+  forward_return_days: [1, 5, 10]
+  group_num: 5
+  min_valid_ratio: 0.8
+  max_factor_corr: 0.7
+  max_formula_depth: 8
+  db_path: "alpha_agent.db"
+
+feishu:
+  enabled: false
+  report_title_prefix: "Alpha Agent Research Report"

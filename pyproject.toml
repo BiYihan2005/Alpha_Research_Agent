@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alpha-research-agent"
+version = "0.1.0"
+description = "LLM-driven factor mining and evaluation agent for quantitative research."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy",
+  "openai",
+  "pandas",
+  "python-dotenv",
+  "pyyaml",
+  "scipy",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+yfinance = ["yfinance"]
+
+[tool.setuptools.packages.find]
+include = ["alpha_agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

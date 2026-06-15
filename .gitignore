@@ -1,0 +1,29 @@
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local databases and generated outputs
+*.db
+*.sqlite
+outputs/
+reports/latest_report.md
+reports/*.html
+
+# Private data
+/data/
+
+# OS files
+.DS_Store
+__MACOSX/
+
+# IDE files
+.vscode/
+.idea/

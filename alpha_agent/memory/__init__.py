@@ -1,0 +1,1 @@
+"""Factor memory store."""
