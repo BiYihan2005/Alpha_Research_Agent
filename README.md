@@ -1,51 +1,51 @@
-# Alpha Research Agent：面向量化因子研究的智能体原型
+# Alpha Research Agent: An Agent Prototype for Quantitative Factor Research
 
-**Alpha Research Agent** 是一个围绕量化因子研究流程构建的 AI Agent 原型。它尝试把“研究想法 → 投资假设 → 因子公式 → 本地计算 → 指标评价 → 实验记忆 → 研究报告 → 协同归档”串成一个可运行、可测试、可扩展的研究闭环。
+**Alpha Research Agent** is an AI Agent prototype built around the quantitative factor research workflow. It attempts to connect “research idea → investment hypothesis → factor formula → local computation → metric evaluation → experiment memory → research report → collaborative archiving” into a runnable, testable, and extensible research loop.
 
-项目的核心目标不是替代量化研究员，也不是直接给出交易建议，而是把因子研究中最容易分散、重复、不可复现的环节结构化：让大模型负责理解研究目标、提出假设、生成候选表达式，让本地工具负责数据加载、公式校验、因子计算、评价指标和结果存储。这个设计尽量避免“LLM 直接编公式然后盲目相信”的问题，把生成能力限制在可验证的 DSL 和可复现的数据流程内。
+The core goal of this project is not to replace quantitative researchers, nor to directly provide trading advice. Instead, it aims to structure the parts of factor research that are most easily scattered, repetitive, and difficult to reproduce: allowing the large language model to understand research goals, propose hypotheses, and generate candidate expressions, while local tools handle data loading, formula validation, factor computation, evaluation metrics, and result storage. This design tries to avoid the problem of “letting the LLM directly write formulas and blindly trusting them” by constraining the model’s generative capability within a verifiable DSL and a reproducible data workflow.
 
 ---
 
 ## 1. Research Motivation
 
-量化因子研究通常有一个很矛盾的特点：一方面，灵感来源极其开放，可能来自市场微观结构、行为金融、公司基本面、宏观变量、研报、论文、交易经验、比赛平台或个人观察；另一方面，真正能够进入实验体系的因子必须非常严格，要求字段明确、公式可计算、时间方向正确、样本外可检验、结果可复现。
+Quantitative factor research usually has a highly paradoxical nature. On the one hand, sources of inspiration are extremely open-ended: they may come from market microstructure, behavioral finance, company fundamentals, macro variables, research reports, academic papers, trading experience, competition platforms, or personal observations. On the other hand, factors that can truly enter an experimental system must be highly rigorous: fields must be explicit, formulas must be computable, time direction must be correct, out-of-sample testing must be possible, and results must be reproducible.
 
-在个人研究或早期原型开发中，常见问题包括：
+In personal research or early-stage prototype development, common problems include:
 
-1. **研究灵感难以沉淀**：想法分散在聊天记录、网页、论文批注、飞书文档和本地笔记中，后续很难追踪每个因子的来源。
-2. **自然语言到公式存在断层**：一个金融直觉通常不能直接变成可执行表达式，需要转换成变量、算子、窗口期、截面排序和方向假设。
-3. **公式生成缺乏安全边界**：如果直接让 LLM 输出 Python 代码，容易出现不可控执行、字段不存在、未来函数、函数签名错误等问题。
-4. **评价指标不统一**：不同阶段可能使用 IC、RankIC、分组收益、换手率、覆盖率、稳定性等不同指标，导致实验之间不可比较。
-5. **实验记忆不连续**：候选因子、评价结果、失败原因、下一轮修改建议如果不入库，很难形成持续迭代。
-6. **研究报告整理成本高**：每轮实验都需要手动整理目标、假设、候选公式、评价指标和结论，影响迭代效率。
+1. **Research ideas are difficult to preserve**: ideas are scattered across chat histories, web pages, paper annotations, Feishu documents, and local notes, making it difficult to trace the source of each factor later.
+2. **There is a gap between natural language and formulas**: a financial intuition usually cannot be directly converted into an executable expression. It needs to be translated into variables, operators, lookback windows, cross-sectional ranking, and directional hypotheses.
+3. **Formula generation lacks safety boundaries**: directly asking an LLM to output Python code can easily lead to uncontrolled execution, nonexistent fields, look-ahead bias, incorrect function signatures, and other issues.
+4. **Evaluation metrics are not unified**: different stages may use IC, RankIC, group returns, turnover, coverage, stability, and other metrics, making experiments hard to compare.
+5. **Experiment memory is discontinuous**: if candidate factors, evaluation results, failure reasons, and next-round revision suggestions are not stored in a database, continuous iteration becomes difficult.
+6. **Research report preparation is costly**: each experiment requires manual organization of goals, hypotheses, candidate formulas, evaluation metrics, and conclusions, which slows down iteration.
 
-Alpha Research Agent 围绕这些问题设计：让 LLM 负责“研究语义层”的生成与组织，让确定性工具负责“计算与验证层”的执行，从而形成一个更适合个人量化研究、因子挖掘练习和金融 AI 项目展示的基础框架。
+Alpha Research Agent is designed around these problems: the LLM is responsible for generation and organization at the “research semantics layer,” while deterministic tools are responsible for execution at the “computation and validation layer.” This creates a basic framework better suited for personal quantitative research, factor mining practice, and financial AI project demonstration.
 
 ---
 
 ## 2. Design Philosophy
 
-本项目遵循几个设计原则：
+This project follows several design principles:
 
 ### 2.1 LLM generates; tools verify
 
-LLM 可以生成投资假设和候选公式，但不能绕过本地校验。所有候选表达式都必须进入 DSL validator，只有通过字段白名单、算子白名单、AST 安全检查和签名检查后，才会交给 evaluator 计算。
+The LLM may generate investment hypotheses and candidate formulas, but it cannot bypass local validation. All candidate expressions must go through the DSL validator. Only after passing the field whitelist, operator whitelist, AST safety checks, and signature checks will they be passed to the evaluator for computation.
 
 ### 2.2 Research workflow should be reproducible
 
-项目保留 `--mock-llm` 模式。mock 模式使用固定的结构化输出，适合在没有 API Key、网络不可用或需要稳定复现实验时使用。真实 LLM 模式与 mock 模式共享后续的校验、计算、评价、存储和报告流程。
+The project retains the `--mock-llm` mode. Mock mode uses fixed structured outputs and is suitable when there is no API key, the network is unavailable, or stable experiment reproduction is required. The real LLM mode and mock mode share the same downstream validation, computation, evaluation, storage, and reporting workflow.
 
 ### 2.3 Formula language should be constrained but extensible
 
-当前 DSL 参考 WorldQuant 风格的表达方式，但只实现本地可执行的安全子集。未实现的算子可以先进入 registry 作为元数据，再逐步补充 pandas 实现和测试。
+The current DSL follows a WorldQuant-style expression format, but only implements a locally executable safe subset. Unimplemented operators can first be added to the registry as metadata, and then gradually supplemented with pandas implementations and tests.
 
 ### 2.4 Data providers should share one normalized panel format
 
-所有数据源都需要转换为统一的 `MultiIndex(date, asset)` 面板数据，避免 evaluator 和 DSL parser 直接依赖某个数据平台的原始格式。
+All data sources need to be converted into a unified `MultiIndex(date, asset)` panel format, so that the evaluator and DSL parser do not directly depend on the raw format of any specific data platform.
 
 ### 2.5 Report is part of the research artifact
 
-每轮实验不仅输出 CSV 指标，还生成 Markdown 研究报告，记录本轮研究目标、结构化假设、灵感卡片、候选公式、评价结果、失败原因和下一轮优化方向。
+Each experiment outputs not only CSV metrics but also a Markdown research report, recording the research goal, structured hypotheses, inspiration cards, candidate formulas, evaluation results, failure reasons, and next-round optimization directions.
 
 ---
 
@@ -90,23 +90,6 @@ Natural-language research goal
 | Markdown Research Report                       |
 | local file, optional Feishu/Lark CLI publishing |
 +------------------------------------------------+
-```
-
-完整运行链路对应 `scripts/run_demo.py`：
-
-1. 读取 `configs/demo.yaml` 配置；
-2. 构建数据源 provider；
-3. 选择 mock LLM 或 DeepSeek client；
-4. 从用户观点和站点注册表中检索/构造 IdeaCard；
-5. 用 `HypothesisAgent` 生成结构化投资假设；
-6. 用 `FormulaAgent` 生成候选 DSL 因子公式；
-7. 用 `validate_formula` 校验公式安全性与可执行性；
-8. 用 `evaluate_formula` 在面板数据上计算因子值；
-9. 用 evaluator 计算 IC、RankIC、ICIR、分组收益、换手率、覆盖率等指标；
-10. 用 `apply_quality_gate` 记录通过/失败原因；
-11. 将实验结果写入 SQLite 因子记忆库；
-12. 输出 `outputs/factor_results.csv` 和 `reports/latest_report.md`；
-13. 如果开启 Feishu/Lark CLI，则将 Markdown 报告发布到协同空间。
 
 ---
 
