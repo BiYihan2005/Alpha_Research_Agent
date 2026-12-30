@@ -1,80 +1,10 @@
-# Security Policy
+# 安全说明
 
-Alpha Research Agent is a local-first quantitative research prototype. The system may interact with LLM APIs, optional Feishu/Lark CLI sessions and user-supplied market data, so credential and data boundaries should be explicit.
+- **公式执行**：公式先解析为语法树，再由自己的解释器计算。只允许白名单中的字段、算子和运算，并限制长度、深度、窗口和指数。不会执行任意 Python 代码。
+- **本机服务**：只监听 `127.0.0.1`，检查 Host、Origin 和内容类型，限制请求大小。没有登录功能，不要对外开放。
+- **密钥**：只从环境变量或本机 `.env` 读取，不写入记录、报告或网页。真实模型模式会把研究问题、假设、公式和失败原因发送给模型服务商，不发送行情数据。
+- **自带数据**：CSV 只在本机进程或当前浏览器中读取，不上传。
+- **实验记录**：`alpha_agent.db` 和报告可能包含你的研究想法，分享前请检查。
+- **交易**：不连接券商，不下单，不向任何外部平台提交因子。
 
----
-
-## 1. Secrets and credentials
-
-Never commit real credentials to this repository. This includes:
-
-- DeepSeek API keys;
-- OpenAI-compatible API keys;
-- Feishu/Lark access tokens, refresh tokens or tenant tokens;
-- cookies or browser-exported login states;
-- brokerage credentials;
-- paid data vendor tokens;
-- `.env` files;
-- terminal screenshots containing account names or tokens.
-
-Use `.env.example` only as a placeholder template:
-
-```bash
-cp .env.example .env
-```
-
-Then put local secrets in `.env`. The `.gitignore` file excludes `.env` and `.env.*` by default while allowing `.env.example`.
-
----
-
-## 2. Data boundary
-
-The repository should only contain synthetic sample data and documentation-safe examples. Do not commit:
-
-- private trading data;
-- licensed vendor data;
-- account-specific Feishu documents;
-- local experiment databases containing private notes;
-- downloaded PDFs that cannot be redistributed;
-- generated reports containing confidential research ideas.
-
-Generated files such as `alpha_agent.db`, `outputs/` and `reports/latest_report.md` are local artifacts. They are useful for research iteration but should be reviewed before sharing.
-
----
-
-## 3. Execution boundary
-
-The DSL engine is intentionally restricted. It should not execute arbitrary Python code from users or LLMs. All formulas must pass:
-
-1. AST whitelist validation;
-2. allowed variable validation;
-3. operator registry validation;
-4. signature validation;
-5. unsupported operator rejection.
-
-Do not replace this path with `eval` on raw LLM output.
-
----
-
-## 4. Trading boundary
-
-This project does not connect to brokers, does not place orders, does not log in to WorldQuant BRAIN and does not automatically submit alphas to any external platform. It is a research workflow system. Any real trading or platform submission layer should be designed as a separate, permissioned and audited system.
-
----
-
-## 5. Recommended local checks before sharing
-
-```bash
-git status --ignored
-grep -RInE "sk-|api[_-]?key|secret|token|password|authorization|bearer" . \
-  --exclude-dir=.git --exclude-dir=.venv --exclude-dir=__pycache__
-pytest -q
-```
-
-A clean result does not guarantee the absence of all secrets, but it catches common mistakes.
-
----
-
-## 6. Reporting security issues
-
-If a security issue is found, report it privately to the maintainer. Do not post real tokens, API keys, account identifiers or private data in a public issue, discussion, commit or screenshot.
+发现安全问题时，请通过 GitHub 的私密漏洞报告联系维护者，不要在公开 Issue 中贴出密钥或私有数据。

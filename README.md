@@ -1,466 +1,135 @@
-# Alpha Research Agent: An Agent Prototype for Quantitative Factor Research
+# Alpha Lens · 量化假设检验工作台
 
-**Alpha Research Agent** is an AI Agent prototype built around the quantitative factor research workflow. It attempts to connect “research idea → investment hypothesis → factor formula → local computation → metric evaluation → experiment memory → research report → collaborative archiving” into a runnable, testable, and extensible research loop.
+把一个市场想法写成公式，用固定规则检验，并记录它**为什么通过或没通过**。
 
-The core goal of this project is not to replace quantitative researchers, nor to directly provide trading advice. Instead, it aims to structure the parts of factor research that are most easily scattered, repetitive, and difficult to reproduce: allowing the large language model to understand research goals, propose hypotheses, and generate candidate expressions, while local tools handle data loading, formula validation, factor computation, evaluation metrics, and result storage. This design tries to avoid the problem of “letting the LLM directly write formulas and blindly trusting them” by constraining the model’s generative capability within a verifiable DSL and a reproducible data workflow.
+> *Alpha Lens turns a market idea into a formula, tests it under rules fixed in advance, and keeps a record of why it passed or failed. The language model may propose; only deterministic Python code decides. The interface and docs are in Chinese.*
 
----
+[在线演示](https://alpha-lens-lab.xiaobijiang.chatgpt.site) · [检验方法](docs/method.md) · [架构](docs/architecture.md) · [对旧版本的审计](docs/audit.md) · [部署](docs/deploy.md)
 
-## 1. Research Motivation
+![工作台：每个公式停在哪一步、关键数字和逐项检查](docs/images/workbench.png)
 
-Quantitative factor research usually has a highly paradoxical nature. On the one hand, sources of inspiration are extremely open-ended: they may come from market microstructure, behavioral finance, company fundamentals, macro variables, research reports, academic papers, trading experience, competition platforms, or personal observations. On the other hand, factors that can truly enter an experimental system must be highly rigorous: fields must be explicit, formulas must be computable, time direction must be correct, out-of-sample testing must be possible, and results must be reproducible.
+## 它解决什么问题
 
-In personal research or early-stage prototype development, common problems include:
+让模型写因子公式很容易，难的是判断结果可不可信。在没有任何规律的模拟市场里连试 10 个公式，旧版质量门在 **83%** 的市场中至少放行一个。只看样本内 p < 0.05，也有 48% 会误报。
 
-1. **Research ideas are difficult to preserve**: ideas are scattered across chat histories, web pages, paper annotations, Feishu documents, and local notes, making it difficult to trace the source of each factor later.
-2. **There is a gap between natural language and formulas**: a financial intuition usually cannot be directly converted into an executable expression. It needs to be translated into variables, operators, lookback windows, cross-sectional ranking, and directional hypotheses.
-3. **Formula generation lacks safety boundaries**: directly asking an LLM to output Python code can easily lead to uncontrolled execution, nonexistent fields, look-ahead bias, incorrect function signatures, and other issues.
-4. **Evaluation metrics are not unified**: different stages may use IC, RankIC, group returns, turnover, coverage, stability, and other metrics, making experiments hard to compare.
-5. **Experiment memory is discontinuous**: if candidate factors, evaluation results, failure reasons, and next-round revision suggestions are not stored in a database, continuous iteration becomes difficult.
-6. **Research report preparation is costly**: each experiment requires manual organization of goals, hypotheses, candidate formulas, evaluation metrics, and conclusions, which slows down iteration.
+现在这个数字是 **1%**。代价是真规律也会漏掉一部分：
 
-Alpha Research Agent is designed around these problems: the LLM is responsible for generation and organization at the “research semantics layer,” while deterministic tools are responsible for execution at the “computation and validation layer.” This creates a basic framework better suited for personal quantitative research, factor mining practice, and financial AI project demonstration.
+| 100 个从未用于调参的模拟市场 | v0.1 质量门 | 现在 |
+|---|---|---|
+| 没有规律，检验 1 个假设，误报 | 27% | **0%**（95% 区间 0–3.7%） |
+| 没有规律，连试 10 个公式，至少误报一次 | 83% | **1%**（0.2–5.4%） |
+| 规律中途消失，仍然放行 | 95% | **7%**（3.4–13.7%） |
+| 规律确实存在，成功找出 | 100% | **84%**（75.6–89.9%） |
 
----
+用 `python scripts/calibrate.py` 可以重跑，约一分钟。原始结果在 [calibration.json](examples/calibration.json)。
 
-## 2. Design Philosophy
+## 三分钟跑起来
 
-This project follows several design principles:
-
-### 2.1 LLM generates; tools verify
-
-The LLM may generate investment hypotheses and candidate formulas, but it cannot bypass local validation. All candidate expressions must go through the DSL validator. Only after passing the field whitelist, operator whitelist, AST safety checks, and signature checks will they be passed to the evaluator for computation.
-
-### 2.2 Research workflow should be reproducible
-
-The project retains the `--mock-llm` mode. Mock mode uses fixed structured outputs and is suitable when there is no API key, the network is unavailable, or stable experiment reproduction is required. The real LLM mode and mock mode share the same downstream validation, computation, evaluation, storage, and reporting workflow.
-
-### 2.3 Formula language should be constrained but extensible
-
-The current DSL follows a WorldQuant-style expression format, but only implements a locally executable safe subset. Unimplemented operators can first be added to the registry as metadata, and then gradually supplemented with pandas implementations and tests.
-
-### 2.4 Data providers should share one normalized panel format
-
-All data sources need to be converted into a unified `MultiIndex(date, asset)` panel format, so that the evaluator and DSL parser do not directly depend on the raw format of any specific data platform.
-
-### 2.5 Report is part of the research artifact
-
-Each experiment outputs not only CSV metrics but also a Markdown research report, recording the research goal, structured hypotheses, inspiration cards, candidate formulas, evaluation results, failure reasons, and next-round optimization directions.
-
----
-
-## 3. End-to-End Workflow
-
-```text
-Natural-language research goal
-        |
-        v
-+----------------------+       +----------------------+
-| Inspiration Retriever| ----> | IdeaCard Collection  |
-| user / site / paper  |       | structured sources   |
-+----------------------+       +----------------------+
-        |                                |
-        v                                v
-+----------------------+       +----------------------+
-| HypothesisAgent      | ----> | FormulaAgent         |
-| investment thesis    |       | DSL candidates       |
-+----------------------+       +----------------------+
-        |                                |
-        +---------------+----------------+
-                        v
-+------------------------------------------------+
-| DSL Validator                                  |
-| AST whitelist / field whitelist / operator sig |
-+------------------------------------------------+
-                        |
-                        v
-+----------------------+       +----------------------+
-| Data Provider        | ----> | Factor Evaluator     |
-| sample / csv / yfin  |       | IC / RankIC / groups |
-+----------------------+       +----------------------+
-                        |
-                        v
-+----------------------+       +----------------------+
-| Quality Gate         | ----> | SQLite Memory        |
-| accept / reject      |       | factor experiment DB |
-+----------------------+       +----------------------+
-                        |
-                        v
-+------------------------------------------------+
-| Markdown Research Report                       |
-| local file, optional Feishu/Lark CLI publishing |
-+------------------------------------------------+
-
----
-
-## 4. Repository Structure
-
-```text
-Alpha_Research_Agent/
-├── alpha_agent/
-│   ├── agents/                    # Hypothesis / Formula / Critique / Report agents
-│   ├── data/                      # legacy sample data helpers
-│   ├── datasets/                  # provider abstraction, field registry, quality checks
-│   ├── dsl/                       # parser, validator, operators, aliases, complexity scoring
-│   ├── evaluation/                # IC, RankIC, group return, turnover, quality gate
-│   ├── inspiration/               # IdeaCard, source registry, user idea extraction
-│   ├── integrations/              # optional Feishu/Lark CLI bridge
-│   ├── llm/                       # mock client and DeepSeek-compatible client
-│   ├── memory/                    # SQLite schema and FactorStore
-│   └── prompts/                   # detailed prompt contracts for each agent
-├── configs/
-│   └── demo.yaml                  # default local run configuration
-├── data_sample/
-│   ├── README.md
-│   └── ohlcv_sample.csv           # synthetic long-format OHLCV panel
-├── docs/
-│   ├── dataset_system.md          # provider design and extension guide
-│   ├── feishu_cli_usage.md        # optional report publishing through lark-cli
-│   ├── inspiration_system.md      # IdeaCard and source design
-│   ├── operator_system.md         # DSL operator registry and validation design
-│   └── v0_development_blueprint.md# research roadmap and next iterations
-├── examples/
-│   ├── demo_report_example.md
-│   └── factor_results_example.csv
-├── reports/
-│   └── README.md                  # generated reports are written here
-├── scripts/
-│   ├── run_demo.py
-│   └── publish_report_to_feishu.sh
-├── tests/                         # pytest coverage for parser, operators, providers, demo
-├── sites_55.json                  # local source registry for research inspiration
-├── pyproject.toml
-├── requirements.txt
-├── Makefile
-├── AGENTS.md
-├── SECURITY.md
-└── README.md
-```
-
----
-
-## 5. Installation
-
-Python 3.10+ is recommended.
+需要 Python 3.10 以上。不需要 API Key，也不需要联网。
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
+git clone https://github.com/BiYihan2005/Alpha_Research_Agent.git
+cd Alpha_Research_Agent
+python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
+python scripts/serve.py
 ```
 
-For Windows PowerShell:
+打开 <http://127.0.0.1:8765>，点“生成研究方案”，确认后开始检验。
 
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -e ".[dev]"
-```
-
-Optional yfinance provider:
+也可以只用命令行。下面的命令会沿着建议自动做三轮：
 
 ```bash
-pip install -e ".[dev,yfinance]"
+python scripts/run_demo.py --rounds 3
 ```
 
----
-
-## 6. Quick Start
-
-### 6.1 Reproducible mock run
+<details><summary>其他用法</summary>
 
 ```bash
-python scripts/run_demo.py --config configs/demo.yaml --mock-llm
+# 检验自己的公式。方向必须先说明
+python scripts/run_demo.py --formula "rank(ts_std_dev(return, 20))" --outcome lower
+
+# 使用自己的日频数据：date,asset,open,high,low,close,volume
+python scripts/run_demo.py --input-csv prices.csv --goal "跌多了会反弹吗"
+
+# 下载行情，需要 pip install -e ".[yfinance]"
+python scripts/run_demo.py --ticker AAPL MSFT NVDA --goal "跌多了会反弹吗"
+
+# 用固定回复代替模型，走完接入模型后的全部流程
+python scripts/run_demo.py --mock-llm
+
+# 真实模型，需要 pip install -e ".[llm]" 并在 .env 中设置 DEEPSEEK_API_KEY
+python scripts/run_demo.py --llm
 ```
 
-This does not require any API key. It uses deterministic mock outputs and writes:
+</details>
 
-```text
-outputs/factor_results.csv
-reports/latest_report.md
-alpha_agent.db
+## 一个问题怎样走完全程
+
+```mermaid
+flowchart LR
+  Q["研究问题<br/>打字 · 语音 · 圈选图表"] --> P["假设与公式<br/>规则模板 / 模型 / 自己写"]
+  P --> C{"你来确认<br/>方向与参数"}
+  C --> V["公式校验<br/>白名单、窗口、类型"]
+  V --> F["计算<br/>防泄漏测试"]
+  F --> I["样本内<br/>9 项检查中的 7 项"]
+  I -->|通过才打开| O["样本外"]
+  V & F & I & O --> M[("实验记忆<br/>成功与失败")]
+  M -->|去重 · 尝试次数 · 冗余对照| I
+  M --> N["归因与下一轮"]
+  N --> C
 ```
 
-### 6.2 Run with a user idea
+模型只参与“假设与公式”和“下一轮建议”。校验、计算、评估、结论和报告都由代码完成，模型说什么都不能改变判定。
 
-```bash
-python scripts/run_demo.py \
-  --config configs/demo.yaml \
-  --mock-llm \
-  --idea "放量滞涨可能代表资金出货，短期内未来收益可能反转" \
-  --site-source QuantPedia
-```
+## 内置示例
 
-### 6.3 Run with a custom research goal
+问题：**短期交易量突然增加而股价上涨乏力时，未来五日收益是否可能反转？**
 
-```bash
-python scripts/run_demo.py \
-  --config configs/demo.yaml \
-  --mock-llm \
-  --goal "构造一个短期反转与成交量冲击结合的因子，用于预测未来 5 日横截面收益"
-```
+系统先指出“反转”有两种意思，请你确认按“跑输”检验，然后给出两个候选和两个对照。同一个公式 `rank(volume / ts_mean(volume, 20)) * (1 - rank(close / ts_delay(close, 5)))` 在四份数据上的结果：
 
-### 6.4 Run with user CSV data
+| 数据 | 样本内 RankIC | 样本外 RankIC | 结论 |
+|---|---|---|---|
+| [合成市场 A：植入了规律](examples/report-effect-found.md) | −0.067 | −0.063 | 通过 |
+| [合成市场 B：没有规律](examples/report-nothing-there.md) | −0.007 | 未打开 | 未通过：排序能力太弱 |
+| [合成市场 C：规律中途消失](examples/report-effect-expired.md) | −0.063 | +0.003 | 未通过：样本外不成立 |
+| [真实行情：8 只美股](examples/report-real-prices.md) | +0.027 | 未打开 | 证据不足：标的太少，方向也相反 |
 
-```bash
-python scripts/run_demo.py \
-  --config configs/demo.yaml \
-  --mock-llm \
-  --provider csv \
-  --input-csv path/to/ohlcv.csv
-```
+A、B、C 是有标准答案的考题，规律是人为植入的。A 通过说明**系统能找到它**，不说明真实市场有这个规律。候选公式来自手写模板，也不是模型发现的。
 
-The CSV should be long-format with at least:
+![市场 C：样本内持续下降，样本外走平](docs/images/expired-effect.png)
 
-```csv
-date,asset,open,high,low,close,volume,amount,vwap,industry,market_cap
-2024-01-02,AAA,10.0,10.5,9.8,10.2,1000000,10200000,10.2,Tech,1000000000
-```
+## 在线版和本机版
 
-### 6.5 Run tests
+| | 在线版 | 本机版 |
+|---|---|---|
+| 引擎 | 同一份 Python 代码，由 Pyodide 在你的浏览器里运行 | 本机 Python |
+| 实验记录 | 只存在这个浏览器里 | 本机 SQLite 文件 |
+| 接入真实模型 | 不支持 | 支持 |
+| 打开时看到的结果 | 预计算示例，页面上有标注 | 你自己的记录 |
+
+网页不含任何因子计算代码。两边的结果做过逐项比对，见[架构说明](docs/architecture.md#两边的数字为什么一致)。
+
+## 测试
 
 ```bash
 pytest -q
 ```
 
-Or use Makefile shortcuts:
+目前 112 项全部通过，已在 pandas 2.2 和 3.1 上运行。覆盖非法公式、时间对齐、缺失数据、手算指标、质量门拒绝、实验记忆，以及命令行、HTTP 和引擎的结果一致性。
 
-```bash
-make install
-make test
-make demo
-```
+## 局限
 
----
+- **没有证明任何因子在真实市场有效。** 内置的真实数据只有 8 只股票，按规则最高只能得到“证据不足”。
+- 分组涨跌不是策略收益，没有计入成本、滑点、停牌和涨跌停。
+- 样本外只有一段，不是滚动检验。反复查看会让它逐渐失效。
+- 多重检验校正只统计本机记录过的尝试。校准结果只适用于这类模拟市场，不能直接外推到真实市场。
+- 规则模板只懂成交量、涨跌和波动。遇到否定句或看不懂的条件，它会停下来说明，而不是猜。
+- 真实模型路径只用替身做过测试，没有用付费 API 评估过生成质量。
+- 语音输入由浏览器提供，部分浏览器会把录音发给其厂商处理；不支持时按钮不会出现。
 
-## 7. DeepSeek API Configuration
+本项目不连接券商，不自动下单，不提供投资建议。
 
-The project supports a DeepSeek-compatible OpenAI client. Real keys should only be stored locally.
+## 许可
 
-```bash
-cp .env.example .env
-```
-
-Edit `.env`:
-
-```bash
-DEEPSEEK_API_KEY=your_real_key_here
-```
-
-Then run without `--mock-llm`:
-
-```bash
-python scripts/run_demo.py --config configs/demo.yaml
-```
-
-The client reads:
-
-```yaml
-llm:
-  provider: "deepseek"
-  model: "deepseek-v4-flash"
-  base_url: "https://api.deepseek.com"
-  temperature: 0.3
-  max_tokens: 4096
-```
-
-Security notes:
-
-- `.env` is ignored by `.gitignore`.
-- `.env.example` contains only placeholders.
-- API keys should never be pasted into prompts, screenshots, notebooks, Markdown files or issue logs.
-
----
-
-## 8. Factor DSL
-
-The DSL is designed as a safe, restricted expression language. It supports arithmetic operations, cross-sectional transformations, time-series rolling operations and group operations.
-
-Examples:
-
-```text
-rank(ts_mean(return, 5))
--rank(ts_delta(close, 5)) * rank(volume / ts_mean(volume, 20))
--rank(ts_corr(return, volume, 10))
-rank(ts_rank(volume, 20)) - rank(ts_rank(close, 20))
-group_neutralize(rank(close), industry)
-```
-
-Compatibility aliases:
-
-| Alias | Internal operator |
-|---|---|
-| `delay` | `ts_delay` |
-| `delta` | `ts_delta` |
-| `ts_std` | `ts_std_dev` |
-| `ts_cov` | `ts_covariance` |
-
-A formula is accepted only if it passes all validation layers:
-
-1. Python AST node whitelist;
-2. variable whitelist from the local panel schema;
-3. operator whitelist from `operator_registry.json`;
-4. function signature and arity check;
-5. unsupported-operator rejection;
-6. formula complexity score.
-
-More details: [`docs/operator_system.md`](docs/operator_system.md).
-
----
-
-## 9. Data System
-
-Current providers:
-
-| Provider | Purpose | External dependency | Notes |
-|---|---|---:|---|
-| `sample` | deterministic synthetic OHLCV panel | no | default demo provider |
-| `csv` | user-supplied long-format panel | no | best path for private research data |
-| `yfinance` | Yahoo Finance-style market data | optional | requires `yfinance` package |
-
-All providers normalize output to:
-
-```text
-index: MultiIndex(date, asset)
-columns: open, high, low, close, volume, amount, vwap, return, industry, market_cap, ...
-```
-
-This project intentionally separates provider-specific raw data logic from factor evaluation. Evaluators only see normalized panels, which makes it easier to add AKShare, Tushare, Qlib, JQData, RQData, Wind or other institutional datasets later.
-
-More details: [`docs/dataset_system.md`](docs/dataset_system.md).
-
----
-
-## 10. Evaluation Metrics
-
-The local evaluator computes a compact but useful set of early-stage factor diagnostics:
-
-| Metric | Meaning |
-|---|---|
-| IC | correlation between factor value and forward return |
-| RankIC | Spearman rank correlation, usually more robust to outliers |
-| ICIR | mean IC divided by IC volatility |
-| group return spread | top-minus-bottom quantile return difference |
-| monotonicity | whether sorted groups show ordered future returns |
-| turnover | approximate top-bucket membership change |
-| valid ratio | non-null factor coverage |
-| max correlation with existing | redundancy proxy against accepted factors |
-| complexity score | expression depth and operator complexity proxy |
-| final score | research ranking score, not a performance guarantee |
-
-The quality gate currently rejects candidates with insufficient coverage, weak RankIC/ICIR, excessive correlation with existing factors, or excessive formula complexity. These thresholds are configurable in `configs/demo.yaml`.
-
----
-
-## 11. Inspiration System
-
-The inspiration layer converts heterogeneous research inputs into a shared `IdeaCard` format. This is the bridge between open-ended research context and constrained formula generation.
-
-Supported sources in the current prototype:
-
-1. **User idea**: a natural-language observation or investment intuition passed through `--idea`.
-2. **Local source registry**: `sites_55.json`, a curated set of research/source names and hints.
-3. **Future paper ingestion**: planned interface for extracting variables, mechanisms, sample constraints and factor templates from PDFs or Markdown notes.
-
-An `IdeaCard` stores:
-
-```text
-idea_id, source_type, source_name, title, summary,
-hypothesis, variables, factor_family, expected_direction,
-horizon, candidate_formula_templates, risk_notes, created_at
-```
-
-More details: [`docs/inspiration_system.md`](docs/inspiration_system.md).
-
----
-
-## 12. Agent Prompts
-
-Detailed prompt contracts are stored under `alpha_agent/prompts/`:
-
-| Prompt file | Role |
-|---|---|
-| `hypothesis_prompt.md` | transform a research goal into a structured investment hypothesis |
-| `formula_prompt.md` | generate executable DSL formula candidates under registry constraints |
-| `critique_prompt.md` | review formula logic, leakage risk, redundancy and implementation risk |
-| `report_prompt.md` | write a reproducible Markdown research report |
-
-The prompt files are written as explicit contracts: role, input schema, output schema, hard constraints, failure handling and examples. They are intentionally more detailed than the minimal strings currently embedded in the Python agent classes, so they can be used directly in future prompt-loading refactors.
-
----
-
-## 13. Optional Feishu/Lark CLI Integration
-
-The system can publish local Markdown reports through the official Lark/Feishu CLI. This is optional: the full local research loop still works without Feishu/Lark login.
-
-Official CLI repository:
-
-```text
-https://github.com/larksuite/cli
-```
-
-Basic setup:
-
-```bash
-npx @larksuite/cli@latest install
-lark-cli config init --new
-lark-cli auth login --recommend
-lark-cli auth status
-```
-
-Publish a generated report:
-
-```bash
-bash scripts/publish_report_to_feishu.sh reports/latest_report.md "Alpha Agent Research Report"
-```
-
-More details: [`docs/feishu_cli_usage.md`](docs/feishu_cli_usage.md).
-
----
-
-## 14. Research Boundaries
-
-The current prototype intentionally does not perform the following actions:
-
-- no broker connection;
-- no order placement;
-- no live trading;
-- no automatic login to WorldQuant BRAIN or other closed platforms;
-- no automatic alpha submission;
-- no scraping of private or permissioned datasets;
-- no guarantee that any generated factor is economically valid;
-- no investment advice.
-
-The project should be treated as a research workflow prototype. Any candidate factor requires stricter point-in-time data, survivorship-bias checks, transaction-cost modeling, universe construction, neutralization, sample-out validation and portfolio-level analysis before being considered in a real investment context.
-
----
-
-## 15. Roadmap
-
-Near-term engineering improvements:
-
-- load prompt templates from `alpha_agent/prompts/` instead of embedding short strings in agent classes;
-- add richer formula critique before evaluation;
-- add experiment IDs and report lineage to the SQLite store;
-- add factor family tags and source attribution to the result CSV;
-- add HTML/Streamlit report rendering.
-
-Research-system improvements:
-
-- paper ingestion into IdeaCards;
-- richer dataset providers and field metadata;
-- industry/size/beta neutralization;
-- rolling out-of-sample evaluation;
-- regime split and universe robustness checks;
-- factor correlation clustering and diversity selection;
-- Feishu Base table for experiment registry.
-
-Longer-term direction:
-
-- multi-agent debate between hypothesis generation, formula construction and critique;
-- automatic ablation of formula components;
-- grammar-constrained factor generation;
-- semantic search over prior experiments;
-- portfolio construction layer kept separate from the factor research layer.
+代码使用 [MIT](LICENSE) 许可。数据来源与许可见 [data_sample](data_sample/README.md)。
