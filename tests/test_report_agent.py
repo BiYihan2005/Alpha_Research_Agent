@@ -1,34 +1,38 @@
+"""Check source disclosure and candidate verdicts through the workbench report."""
+
+from datetime import datetime, timedelta
+
 import pytest
 
-from alpha_agent.agents.report_agent import ReportAgent
 
-
-@pytest.mark.parametrize("provider", ["sample", "csv", "yfinance"])
-def test_report_identifies_provider_and_limits_synthetic_warning_to_sample(tmp_path, provider):
-    path = ReportAgent().write_report(
-        "demo", {}, [], [], data_context={"provider": provider}, path=tmp_path / "report.md"
-    )
-    report = path.read_text(encoding="utf-8")
-    assert f"- 数据源：{provider}" in report
-    assert "本轮无符合条件的因子" in report
-    if provider == "sample":
-        assert report.index("-0.35") < report.index("因子评价结果排行榜")
+@pytest.mark.parametrize("dataset", ["stall", "us8"])
+def test_report_identifies_data_before_results(service, run, dataset):
+    record = run(service, dataset=dataset)
+    report = service.call("report", {"run_id": record["run_id"]})["markdown"]
+    data = record["dataset"]
+    context = report.split("## 3. 候选与结果")[0]
+    assert data["name"] in context and data["caution"] in context
+    assert datetime.fromisoformat(record["created_at"]).utcoffset() == timedelta(0)
+    if dataset == "stall":
+        assert "人为植入" in context and "0.35%" in context
     else:
-        assert "合成数据" not in report
-        assert "sample" not in report
+        assert data["source"] in context
+        assert "人为植入" not in context
+        assert record["conclusion"]["level"] == "insufficient"
 
 
-def test_report_never_recommends_a_higher_scoring_rejected_candidate(tmp_path):
-    metrics = {
-        "mean_rank_ic_5d": 0.1, "icir_5d": 0.2, "group_return_spread_5d": 0.01,
-        "turnover": 0.3, "valid_ratio": 1, "complexity_score": 1, "max_corr_with_existing": 0,
-    }
-    results = [
-        dict(metrics, factor_name="A", formula="close", status="accepted", final_score=1),
-        dict(metrics, factor_name="B", formula="open", status="rejected", final_score=2,
-             failure_reasons=["failed gate"]),
-    ]
-    path = ReportAgent().write_report("demo", {}, [], results, path=tmp_path / "report.md")
-    report = path.read_text(encoding="utf-8")
-    assert "`A` 在通过筛选的因子中综合评分最高" in report
-    assert "`B`: rejected，failed gate" in report
+@pytest.mark.parametrize("dataset", ["stall", "null"])
+def test_report_keeps_failed_candidates_out_of_the_pass_count(service, run, dataset):
+    record = run(service, dataset=dataset)
+    report = service.call("report", {"run_id": record["run_id"]})["markdown"]
+    candidates = [r for r in record["results"] if r["role"] == "candidate"]
+    passed = [r for r in candidates if r["status"] == "passed"]
+    failed = [r for r in candidates if r["status"] == "failed"]
+    assert failed
+    for result in failed:
+        assert f"| {result['title']} | `{result['formula']}` | 未通过 |" in report
+        assert result["reason"] in report
+    if dataset == "stall":
+        assert passed and f"有 {len(passed)} 个通过全部检验" in report
+    else:
+        assert not passed and "没有候选通过全部检验" in report

@@ -1,4 +1,8 @@
-"""Deterministic mock LLM client for offline demos and tests."""
+"""Fixed replies for tests and offline runs.
+
+These candidates were written by hand. They stand in for model output so the rest
+of the pipeline can be exercised; they are not something a model discovered.
+"""
 
 from __future__ import annotations
 
@@ -8,55 +12,28 @@ from alpha_agent.llm.base import LLMClient
 
 
 class MockLLMClient(LLMClient):
-    """Return stable hypothesis and formula payloads."""
+    label = "固定模拟输入"
 
     hypothesis = {
-        "hypothesis": "短期价格上涨但成交量未同步放大的股票可能存在上涨质量不足，未来收益可能反转。",
-        "factor_family": "price_volume_divergence",
-        "variables": ["close", "volume", "return"],
-        "expected_direction": "negative",
-        "holding_period": "5d",
-        "risk_notes": ["避免使用未来收益", "检查换手率和覆盖率"],
+        "statement": "短期上涨但成交量没有同步放大的股票，未来 5 个交易日会跑输同期其他股票。",
+        "mechanism": "上涨缺少新增买盘确认，价格可能回落。",
+        "falsify": "RankIC 方向不为负、样本外不成立，或成交量条件没有增量。",
+        "outcome": "lower",
     }
-
     formulas = [
-        {
-            "name": "pv_divergence_001",
-            "formula": "-rank(ts_delta(close, 5)) * rank(volume / ts_mean(volume, 20))",
-            "logic": "价格短期上涨且成交量相对放大时可能过热反转。",
-            "expected_direction": "negative",
-        },
-        {
-            "name": "volume_dryup_002",
-            "formula": "rank(ts_delta(close, 5)) - rank(ts_rank(volume, 20))",
-            "logic": "价格动量强但成交量位置偏低时，上涨可能缺少确认。",
-            "expected_direction": "negative",
-        },
-        {
-            "name": "vwap_pressure_003",
-            "formula": "-rank((close - vwap) / vwap) * rank(ts_mean(volume, 10))",
-            "logic": "收盘价偏离均价且成交活跃可能存在短期压力。",
-            "expected_direction": "negative",
-        },
-        {
-            "name": "return_volume_corr_004",
-            "formula": "-rank(ts_corr(return, volume, 10))",
-            "logic": "收益与成交量同步过强可能反映短期拥挤。",
-            "expected_direction": "negative",
-        },
-        {
-            "name": "low_vol_reversal_005",
-            "formula": "-rank(ts_delta(close, 3)) * rank(ts_std_dev(return, 10))",
-            "logic": "短期强势且波动升高的股票可能发生回撤。",
-            "expected_direction": "negative",
-        },
+        {"name": "price_up_volume_down", "title": "价涨量缩", "logic": "涨幅排名高、量比排名低时分数高。",
+         "formula": "rank(ts_delta(close, 5) / ts_delay(close, 5)) - rank(volume / ts_mean(volume, 20))"},
+        {"name": "momentum_volume_rank", "title": "价格强于量能", "logic": "价格变化与成交量位置之差。",
+         "formula": "rank(ts_delta(close, 5)) - rank(ts_rank(volume, 20))"},
+        {"name": "return_volume_corr", "title": "量价相关性弱", "logic": "收益与成交量越不同步，分数越高。",
+         "formula": "-rank(ts_corr(return, volume, 10))"},
+        {"name": "future_price", "title": "故意写错：读取未来价格", "logic": "用来确认校验器会拦下时间泄漏。",
+         "formula": "rank(ts_delay(close, -5) / close)"},
     ]
 
-    def generate_text(self, system_prompt: str, user_prompt: str) -> str:
-        return "Mock critique/report text generated for reproducible local demo."
-
-    def generate_json(self, system_prompt: str, user_prompt: str, schema: dict[str, Any] | None = None) -> Any:
-        text = (system_prompt + user_prompt).lower()
-        if "formula" in text or "公式" in text:
-            return self.formulas
-        return self.hypothesis
+    def generate_json(self, task: str, system_prompt: str, payload: dict) -> Any:
+        if task == "hypothesis":
+            return dict(self.hypothesis)
+        if task == "formula":
+            return [dict(f) for f in self.formulas]
+        return []  # repair / critique: nothing to add

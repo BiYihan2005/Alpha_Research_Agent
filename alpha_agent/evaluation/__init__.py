@@ -1,1 +1,1 @@
-"""Factor evaluation metrics."""
+"""Factor measurement and judgement."""

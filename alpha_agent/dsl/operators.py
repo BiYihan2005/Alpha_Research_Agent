@@ -25,8 +25,10 @@ def _min_periods(n: int, floor: int = 2) -> int:
 
 
 def rank(x: pd.Series) -> pd.Series:
-    """Cross-sectional percentile rank by date."""
-    return _by_date(_clean(x)).rank(pct=True)
+    """Cross-sectional percentile rank by date. Differences below 12 digits count as ties."""
+    x = _clean(x)
+    largest = _by_date(x.abs()).transform("max")
+    return _by_date((x / largest.where(largest > 0, 1.0)).round(12)).rank(pct=True)
 
 
 def zscore(x: pd.Series) -> pd.Series:
@@ -60,11 +62,6 @@ def winsorize(x: pd.Series, limit: float = 0.05) -> pd.Series:
     def calc(s: pd.Series) -> pd.Series:
         return s.clip(s.quantile(limit), s.quantile(1 - limit))
     return _by_date(_clean(x)).transform(calc)
-
-
-def demean(x: pd.Series) -> pd.Series:
-    """Cross-sectional de-mean by date."""
-    return _by_date(_clean(x)).transform(lambda s: s - s.mean())
 
 
 def delay(x: pd.Series, n: int) -> pd.Series:
@@ -119,10 +116,7 @@ def ts_count_nans(x: pd.Series, n: int) -> pd.Series:
 
 def ts_rank(x: pd.Series, n: int) -> pd.Series:
     """Asset-wise rolling percentile rank of the current value."""
-    def pct_rank(a: np.ndarray) -> float:
-        s = pd.Series(a)
-        return float(s.rank(pct=True).iloc[-1])
-    return _by_asset(_clean(x)).rolling(int(n), min_periods=_min_periods(n)).apply(pct_rank, raw=True).droplevel(0)
+    return _by_asset(_clean(x)).rolling(int(n), min_periods=_min_periods(n)).rank(pct=True).droplevel(0)
 
 
 def ts_corr(x: pd.Series, y: pd.Series, n: int) -> pd.Series:
@@ -239,10 +233,6 @@ def max(x: pd.Series, y: pd.Series | float) -> pd.Series:  # noqa: A001
     return pd.concat([_clean(x), y if isinstance(y, pd.Series) else pd.Series(y, index=x.index)], axis=1).max(axis=1)
 
 
-def clip(x: pd.Series, lower: float, upper: float) -> pd.Series:
-    return _clean(x).clip(lower, upper)
-
-
 def is_nan(x: pd.Series) -> pd.Series:
     return x.isna()
 
@@ -305,76 +295,8 @@ def group_scale(x: pd.Series, group: pd.Series) -> pd.Series:
     return df.groupby([df.index.get_level_values("date"), "group"])["x"].transform(calc)
 
 
-def industry_neutralize(x: pd.Series, industry: pd.Series | None = None) -> pd.Series:
-    """Neutralize by industry when available, otherwise de-mean by date."""
-    return group_neutralize(x, industry) if industry is not None else demean(x)
+from alpha_agent.dsl.operator_registry import list_operators  # noqa: E402
 
-
-def market_cap_neutralize(x: pd.Series) -> pd.Series:
-    """Placeholder for future regression neutralization."""
-    return x
-
-
-OPERATORS = {
-    name: obj
-    for name, obj in globals().items()
-    if name
-    in {
-        "rank",
-        "zscore",
-        "scale",
-        "normalize",
-        "quantile",
-        "winsorize",
-        "demean",
-        "delay",
-        "delta",
-        "ts_delay",
-        "ts_delta",
-        "ts_mean",
-        "ts_std",
-        "ts_std_dev",
-        "ts_min",
-        "ts_max",
-        "ts_rank",
-        "ts_sum",
-        "ts_product",
-        "ts_count_nans",
-        "ts_corr",
-        "ts_cov",
-        "ts_covariance",
-        "ts_zscore",
-        "ts_scale",
-        "ts_decay_linear",
-        "ts_arg_max",
-        "ts_arg_min",
-        "abs",
-        "log",
-        "sign",
-        "add",
-        "subtract",
-        "multiply",
-        "divide",
-        "inverse",
-        "reverse",
-        "power",
-        "signed_power",
-        "sqrt",
-        "min",
-        "max",
-        "clip",
-        "if_else",
-        "is_nan",
-        "greater",
-        "less",
-        "equal",
-        "not_equal",
-        "group_rank",
-        "group_zscore",
-        "group_neutralize",
-        "group_mean",
-        "group_scale",
-        "industry_neutralize",
-        "market_cap_neutralize",
-    }
-}
+# The registry is the single source of truth: an operator is callable only when it
+# is registered there as implemented.
+OPERATORS = {spec.name: globals()[spec.name] for spec in list_operators(implemented=True)}

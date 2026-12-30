@@ -1,28 +1,24 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "alpha-research-agent"
-version = "0.1.0"
-description = "LLM-driven factor mining and evaluation agent for quantitative research."
+version = "0.2.0"
+description = "Turn a market idea into a formula, test it under fixed rules, and keep a record of why it passed or failed."
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
-  "numpy",
-  "openai",
-  "pandas",
-  "python-dotenv",
-  "pyyaml",
-  "scipy",
-]
+dependencies = ["numpy>=1.26", "pandas>=2.2"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
 yfinance = ["yfinance"]
+dev = ["pytest"]
 
 [tool.setuptools.packages.find]
 include = ["alpha_agent*"]
+
+[tool.setuptools.package-data]
+alpha_agent = ["prompts/*.md", "memory/*.sql", "dsl/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

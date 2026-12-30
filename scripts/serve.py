@@ -1,0 +1,115 @@
+#!/usr/bin/env python
+"""Local workbench: static files plus one JSON endpoint, standard library only.
+
+    python scripts/serve.py            # http://127.0.0.1:8765
+
+It listens on this computer only. There is no login, so do not expose it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from alpha_agent.llm.base import LLMOutputError
+from alpha_agent.llm.chat_client import from_environment
+from alpha_agent.memory.store import ExperimentStore
+from alpha_agent.service import ResearchService
+
+MAX_BODY = 8_000_000
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, service: ResearchService, lock: threading.Lock, **kwargs) -> None:
+        self.service, self.lock = service, lock
+        super().__init__(*args, directory=str(ROOT / "web"), **kwargs)
+
+    def local(self) -> bool:
+        """Refuse other host names, so a web page cannot reach this server through DNS tricks."""
+        port = self.server.server_address[1]
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        origin = self.headers.get("Origin")
+        return self.headers.get("Host") in allowed and (origin is None or origin.removeprefix("http://") in allowed)
+
+    def reply(self, code: int, body: dict) -> None:
+        data = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+    def do_GET(self) -> None:
+        if not self.local():
+            self.reply(403, {"error": "只接受本机访问。"})
+        else:
+            super().do_GET()
+
+    def do_POST(self) -> None:
+        if not self.local() or self.path != "/api":
+            return self.reply(403, {"error": "请求被拒绝。"})
+        if self.headers.get_content_type() != "application/json":
+            return self.reply(415, {"error": "只接受 JSON。"})
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            size = -1
+        if not 0 < size <= MAX_BODY:
+            return self.reply(413, {"error": "请求为空或过大。"})
+        try:
+            body = json.loads(self.rfile.read(size))
+            method, params = body["method"], body.get("params")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.reply(400, {"error": "请求格式不正确。"})
+        try:
+            with self.lock:  # One user, one database connection.
+                result = self.service.call(method, params)
+        except Exception as exc:  # Keep serving; the detail goes to the terminal only.
+            self.log_error("%s failed: %r", method, exc)
+            return self.reply(500, {"error": "计算过程出错，详情见运行服务的终端。"})
+        self.reply(200, result)
+
+    def log_message(self, format: str, *args) -> None:
+        if "200" not in str(args[1:2]):
+            super().log_message(format, *args)
+
+
+def make_server(service: ResearchService, port: int) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, service=service, lock=threading.Lock()))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--db", default="alpha_agent.db")
+    args = parser.parse_args()
+    try:
+        llm = from_environment()
+        print(f"已从本机环境连接{llm.label}")
+    except LLMOutputError:
+        llm = None
+        print("没有连接模型。可以在页面里填写自己的 API Key，也可以直接使用规则模板。")
+    server = make_server(ResearchService(ExperimentStore(args.db), llm), args.port)
+    print(f"打开 http://127.0.0.1:{args.port}　按 Ctrl+C 结束")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

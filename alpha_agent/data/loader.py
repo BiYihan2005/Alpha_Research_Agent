@@ -1,4 +1,4 @@
-"""Load long-format OHLCV data into a factor-ready panel."""
+"""Turn long-format daily prices into the panel every other module reads."""
 
 from __future__ import annotations
 
@@ -7,32 +7,61 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from alpha_agent.data.quality import DataQualityError, check_raw_prices
 
-REQUIRED_COLUMNS = {"date", "asset", "open", "high", "low", "close", "volume"}
+NUMERIC = ["open", "high", "low", "close", "volume", "amount", "vwap", "market_cap"]
 
 
-def load_ohlcv_csv(path: str | Path | pd.DataFrame, date_col: str = "date", asset_col: str = "asset") -> pd.DataFrame:
-    """Load sample CSV or DataFrame, standardize index, and add returns."""
-    df = path.copy() if isinstance(path, pd.DataFrame) else pd.read_csv(path)
-    missing = REQUIRED_COLUMNS - set(df.columns)
-    if missing:
-        raise ValueError(f"Missing required columns: {sorted(missing)}")
-    if date_col != "date":
-        df = df.rename(columns={date_col: "date"})
-    if asset_col != "asset":
-        df = df.rename(columns={asset_col: "asset"})
-    df["date"] = pd.to_datetime(df["date"])
-    for col in ["open", "high", "low", "close", "volume", "amount", "vwap", "market_cap"]:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+def read_prices(source: str | Path | pd.DataFrame, date_col: str = "date", asset_col: str = "asset") -> pd.DataFrame:
+    """Read raw rows and coerce types without judging them."""
+    df = source.copy() if isinstance(source, pd.DataFrame) else pd.read_csv(source)
+    df = df.rename(columns={date_col: "date", asset_col: "asset"})
+    if "date" in df:
+        df["date"] = pd.to_datetime(df["date"])
+    if "asset" in df:
+        df["asset"] = df["asset"].astype(str)
+    for col in NUMERIC:
+        if col in df:
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
+    return df
+
+
+def build_panel(df: pd.DataFrame) -> pd.DataFrame:
+    """Align rows to one trading calendar and add same-day derived fields.
+
+    Alignment matters: rolling windows and lags count rows. If a suspended stock
+    simply had fewer rows, "five days ago" would silently mean six or more.
+    No future value is stored in the panel, so no formula can reach one.
+    """
+    df = df.copy()
     if "vwap" not in df:
         df["vwap"] = df[["open", "high", "low", "close"]].mean(axis=1)
     if "amount" not in df:
         df["amount"] = df["volume"] * df["vwap"]
-    df = df.sort_values(["asset", "date"])
-    grouped = df.groupby("asset", group_keys=False)
-    df["return"] = grouped["close"].pct_change()
-    for days in [1, 5, 10]:
-        df[f"ret_fwd_{days}d"] = grouped["close"].shift(-days) / df["close"] - 1
-    df = df.replace([np.inf, -np.inf], np.nan)
-    return df.set_index(["date", "asset"]).sort_index()
+    df = df.set_index(["date", "asset"]).sort_index()
+    grid = pd.MultiIndex.from_product([df.index.levels[0], df.index.levels[1]], names=["date", "asset"])
+    df = df.reindex(grid)
+    if "industry" in df:
+        df["industry"] = df.groupby(level="asset")["industry"].transform(lambda s: s.ffill())
+    previous = df.groupby(level="asset")["close"].shift(1)
+    df["return"] = df["close"] / previous - 1
+    return df.replace([np.inf, -np.inf], np.nan)
+
+
+def load_ohlcv_csv(source: str | Path | pd.DataFrame, date_col: str = "date", asset_col: str = "asset") -> pd.DataFrame:
+    """Read, check and align. Raises :class:`DataQualityError` on a failed check."""
+    raw = read_prices(source, date_col, asset_col)
+    checks = check_raw_prices(raw)
+    if any(c["status"] == "fail" for c in checks):
+        raise DataQualityError(checks)
+    return build_panel(raw)
+
+
+def forward_return(panel: pd.DataFrame, horizon: int) -> pd.Series:
+    """Return from the next open to the open ``horizon`` days later.
+
+    A signal computed from today's close cannot be traded at that same close, so
+    entry is the following open.
+    """
+    by_asset = panel.groupby(level="asset")["open"]
+    return by_asset.shift(-1 - horizon) / by_asset.shift(-1) - 1

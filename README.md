@@ -1,150 +1,143 @@
-# Alpha Research Agent
+# Alpha Lens · 量化假设检验工作台
 
-A Python prototype for testing quantitative factor formulas. A model proposes a hypothesis and expressions. Local code checks each expression, computes factor values and records why each candidate passed or failed.
+把一个市场想法写成公式，用固定规则检验，并记录它**为什么通过或没通过**。
 
-[Example report (中文)](examples/demo_report_example.md) · [Example metrics](examples/factor_results_example.csv) · [Run the demo](#3-quick-start) · [Validator tests](tests/test_validator_windows.py)
+> *Alpha Lens turns a market idea into a formula, tests it under rules fixed in advance, and keeps a record of why it passed or failed. The language model may propose; only deterministic Python code decides. The interface and docs are in Chinese.*
 
-## 1. One offline experiment
+[在线演示](https://biyihan2005.github.io/Alpha_Research_Agent/) · [检验方法](docs/method.md) · [架构](docs/architecture.md) · [对旧版本的审计](docs/audit.md) · [部署](docs/deploy.md)
 
-Can price changes and unusual volume help rank stocks by their subsequent five-day returns? The [mock client](alpha_agent/llm/mock_client.py) supplies five fixed candidates, including this one.
+![工作台：每个公式停在哪一步、关键数字和逐项检查](docs/images/workbench.png)
 
-```text
--rank(ts_delta(close, 5)) * rank(volume / ts_mean(volume, 20))
-```
+## 它解决什么问题
 
-On the **synthetic** panel, four candidates passed the quality gate. The remaining candidate, `vwap_pressure_003`, had a mean RankIC of −0.0039 and failed both correlation thresholds. The [results CSV](examples/factor_results_example.csv) keeps the rejected row so you can inspect it alongside the others.
+让模型写因子公式很容易，难的是判断结果可不可信。在没有任何规律的模拟市场里连试 10 个公式，旧版质量门在 **83%** 的市场中至少放行一个。只看样本内 p < 0.05，也有 48% 会误报。
 
-## 2. What the demo verifies
+现在这个数字是 **1%**。代价是真规律也会漏掉一部分：
 
-**The data already contain reversal.** The [generator](alpha_agent/data/sample_generator.py) adds `-0.35` times the sum of the preceding five log returns to each new log return, using fewer observations at the start. This favors reversal formulas. The leading candidate's mean RankIC of 0.3354 in the [report](examples/demo_report_example.md) reflects that design. Its exact value depends on the seed and formula. The run provides no evidence of a tradable signal.
+| 100 个从未用于调参的模拟市场 | v0.1 质量门 | 现在 |
+|---|---|---|
+| 没有规律，检验 1 个假设，误报 | 27% | **0%**（95% 区间 0–3.7%） |
+| 没有规律，连试 10 个公式，至少误报一次 | 83% | **1%**（0.2–5.4%） |
+| 规律中途消失，仍然放行 | 95% | **7%**（3.4–13.7%） |
+| 规律确实存在，成功找出 | 100% | **84%**（75.6–89.9%） |
 
-| Question | What happens today |
-|---|---|
-| Can I run the whole workflow offline? | Yes. Fixed mock responses go through the same validator, evaluator, quality gate, SQLite store and report writer as model proposals. |
-| Does the agent improve its proposals? | No. It performs one generation pass. The demo never calls `CritiqueAgent` or loads the Markdown prompts. |
-| Does it detect duplicate factors across runs? | No. It compares with earlier accepted factors in this run only. [FactorStore.get_existing_factor_values()](alpha_agent/memory/factor_store.py) returns an empty list. |
-| Does it control for size? | No. The `market_cap_neutralize` helper returns its input and is outside the DSL registry. |
+用 `python scripts/calibrate.py` 可以重跑，约一分钟。原始结果在 [calibration.json](examples/calibration.json)。
 
-Real-market evaluation would require point-in-time data, a survivorship-aware universe, neutralization, rolling out-of-sample tests, trading costs and portfolio analysis. This project gives no investment advice or guarantee of economic validity. It has no broker connection, order placement, live trading, automatic platform login, alpha submission or private dataset scraping.
+## 三分钟跑起来
 
-## 3. Quick start
-
-From the repository root, use Python 3.10+ in a virtual environment. The mock run needs no API key.
+需要 Python 3.10 以上。不需要 API Key，也不需要联网。
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-pytest -q
+git clone https://github.com/BiYihan2005/Alpha_Research_Agent.git
+cd Alpha_Research_Agent
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+python scripts/serve.py
 ```
 
-The bundled sample produced this complete terminal output on Python 3.12.
+打开 <http://127.0.0.1:8765>，点“生成研究方案”，确认后开始检验。
 
-```console
-$ make demo
-python scripts/run_demo.py --config configs/demo.yaml --mock-llm
-Alpha Research Agent demo completed. candidates=5 accepted=4
-Report: reports/latest_report.md
-Results: outputs/factor_results.csv
-Database: alpha_agent.db
-```
-
-On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`. Without Make, run the Python command printed above. Each run replaces the report and CSV and appends candidate records to SQLite.
-
-<details>
-<summary>Try your own research question, input CSV or model</summary>
+也可以只用命令行。下面的命令会沿着建议自动做三轮：
 
 ```bash
-python scripts/run_demo.py --mock-llm \
-  --idea "放量滞涨可能代表资金出货，短期内未来收益可能反转" \
-  --site-source QuantPedia
-
-python scripts/run_demo.py --mock-llm \
-  --goal "构造一个短期反转与成交量冲击结合的因子，用于预测未来 5 日横截面收益"
-
-python scripts/run_demo.py --mock-llm --provider csv --input-csv path/to/ohlcv.csv
+python scripts/run_demo.py --rounds 3
 ```
 
-- In mock mode the idea and goal change the recorded context. The five formulas stay fixed. Site hints come from [55 local registry entries](sites_55.json). No pages are crawled.
-- Each CSV row needs `date,asset,open,high,low,close,volume`. The [loader](alpha_agent/data/loader.py) estimates a missing VWAP from OHLC and a missing amount from volume times VWAP. Supply `industry` and `market_cap` if formulas need them. An optional [yfinance provider](alpha_agent/datasets/providers/yfinance_provider.py) is available with `python -m pip install -e ".[dev,yfinance]"`.
-- For a model run, review [the endpoint and model](configs/demo.yaml), set `DEEPSEEK_API_KEY` locally and omit `--mock-llm`. The [client](alpha_agent/llm/deepseek_client.py) sends prompts to that endpoint. Keep secrets and sensitive research out of prompts and version control. The terminal output above covers the offline path only.
+<details><summary>其他用法</summary>
+
+```bash
+# 检验自己的公式。方向必须先说明
+python scripts/run_demo.py --formula "rank(ts_std_dev(return, 20))" --outcome lower
+
+# 使用自己的日频数据：date,asset,open,high,low,close,volume
+python scripts/run_demo.py --input-csv prices.csv --goal "跌多了会反弹吗"
+
+# 下载行情，需要 pip install -e ".[yfinance]"
+python scripts/run_demo.py --ticker AAPL MSFT NVDA --goal "跌多了会反弹吗"
+
+# 用固定回复代替模型，走完接入模型后的全部流程
+python scripts/run_demo.py --mock-llm
+
+# 真实模型。把 .env.example 复制为 .env，填写你自己的 Key
+python scripts/run_demo.py --llm
+```
 
 </details>
 
-## 4. Repository Structure
+## 一个问题怎样走完全程
 
-```text
-Research goal → HypothesisAgent
-Hypothesis + IdeaCards → FormulaAgent → DSL candidates
-    Invalid formula → rejection reason
-    Valid formula   → evaluate on panel → quality gate
-All candidates → SQLite + CSV + Markdown
+```mermaid
+flowchart LR
+  Q["研究问题<br/>打字 · 语音 · 圈选图表"] --> P["假设与公式<br/>规则模板 / 模型 / 自己写"]
+  P --> C{"你来确认<br/>方向与参数"}
+  C --> V["公式校验<br/>白名单、窗口、类型"]
+  V --> F["计算<br/>防泄漏测试"]
+  F --> I["样本内<br/>9 项检查中的 7 项"]
+  I -->|通过才打开| O["样本外"]
+  V & F & I & O --> M[("实验记忆<br/>成功与失败")]
+  M -->|去重 · 尝试次数 · 冗余对照| I
+  M --> N["归因与下一轮"]
+  N --> C
 ```
 
-The [demo script](scripts/run_demo.py) coordinates these stages. [Feishu/Lark publication](docs/feishu_cli_usage.md) is optional and disabled in the default configuration.
+模型只参与“假设与公式”和“下一轮建议”。校验、计算、评估、结论和报告都由代码完成，模型说什么都不能改变判定。
 
-| Module | Responsibility |
-|---|---|
-| [inspiration](alpha_agent/inspiration/) and [agents](alpha_agent/agents/) | Convert an idea or source hint to a card, propose formulas and render the report |
-| [datasets](alpha_agent/datasets/) and [data](alpha_agent/data/) | Load a panel indexed by date and asset, then compute the return labels |
-| [dsl](alpha_agent/dsl/) | Validate the expression and run pandas operators |
-| [evaluation](alpha_agent/evaluation/) and [memory](alpha_agent/memory/) | Compute metrics, record failures and store candidate records |
+## 内置示例
 
-The four [prompt files](alpha_agent/prompts/) are design documents. None is loaded at runtime.
+问题：**短期交易量突然增加而股价上涨乏力时，未来五日收益是否可能反转？**
 
-| File | Runtime behavior |
-|---|---|
-| `hypothesis_prompt.md`, `formula_prompt.md` | Both agents use inline strings in Python. |
-| `critique_prompt.md` | The critique class sits outside the running pipeline. |
-| `report_prompt.md` | The report writer formats measured values directly in Python. |
+系统先指出“反转”有两种意思，请你确认按“跑输”检验，然后给出两个候选和两个对照。同一个公式 `rank(volume / ts_mean(volume, 20)) * (1 - rank(close / ts_delay(close, 5)))` 在四份数据上的结果：
 
-## 5. DSL validation boundaries
+| 数据 | 样本内 RankIC | 样本外 RankIC | 结论 |
+|---|---|---|---|
+| [合成市场 A：植入了规律](examples/report-effect-found.md) | −0.067 | −0.063 | 通过 |
+| [合成市场 B：没有规律](examples/report-nothing-there.md) | −0.007 | 未打开 | 未通过：排序能力太弱 |
+| [合成市场 C：规律中途消失](examples/report-effect-expired.md) | −0.063 | +0.003 | 未通过：样本外不成立 |
+| [真实行情：8 只美股](examples/report-real-prices.md) | +0.027 | 未打开 | 证据不足：标的太少，方向也相反 |
 
-The [registry](alpha_agent/dsl/operator_registry.json) lists 61 canonical operators, including 48 implemented locally and 13 metadata-only entries. The 17 time-series operators and their aliases share checks for positional and named windows. See the [operator guide](docs/operator_system.md).
+A、B、C 是有标准答案的考题，规律是人为植入的。A 通过说明**系统能找到它**，不说明真实市场有这个规律。候选公式来自手写模板，也不是模型发现的。
 
-### Rejected before computation
+![市场 C：样本内持续下降，样本外走平](docs/images/expired-effect.png)
 
-| Check | Example | Reason |
+## 在线版和本机版
+
+| | 在线版 | 本机版 |
 |---|---|---|
-| Direct calls only | `__import__('os').system('...')` | Attribute calls are outside the allowed syntax |
-| Field allowlist | `rank(pe_ratio)`, `rank(ret_fwd_5d)` | Unknown fields and forward labels are excluded |
-| Operator status | `trade_when(open, close, volume)` | Registered as metadata only |
-| Argument count | `ts_delta(close)` | Missing window |
-| Field used as a function | `open(close)` | `open` may only be a field |
-| Negative lag | `ts_delay(close, -5)` | A negative shift would expose future observations |
-| Zero or computed window | `ts_mean(close, 0)`, `delta(close, 1 - 6)` | A window must be a positive integer literal |
-| Missing data field | `rank(5)` | The expression never reads the panel |
+| 引擎 | 同一份 Python 代码，由 Pyodide 在你的浏览器里运行 | 本机 Python |
+| 实验记录 | 只存在这个浏览器里 | 本机 SQLite 文件 |
+| 接入真实模型 | 填写自己的 Key，由浏览器直接发给服务商 | 在页面填写，或写入本机 `.env` |
+| 打开时看到的结果 | 预计算示例，页面上有标注 | 你自己的记录 |
 
-### Outside the validator's reach
+网页不含任何因子计算代码。两边的结果做过逐项比对，见[架构说明](docs/architecture.md#两边的数字为什么一致)。
 
-| Case | Example | Remaining check |
-|---|---|---|
-| Data timing | `rank(close)` used before the close | Check timestamps and execution assumptions |
-| Constant output | `close - close` | The quality gate rejects undefined RankIC after calculation |
-| Type mismatch | `rank(5) + close` | The formula has a data field, yet `rank` expects a Series |
-| Minimum observations | `ts_mean(close, 1)` | The pandas implementation requires at least two observations |
-| Resource usage | A very large window | The evaluator imposes no time or memory budget |
+## 接入自己的模型
 
-The [parser](alpha_agent/dsl/parser.py) uses Python `eval` with builtins disabled after [AST validation](alpha_agent/dsl/validator.py). This provides no process isolation. Review formulas before running them.
+不接模型也能完整使用。要让模型提出假设和公式，请在页面的“连接自己的模型”中填写**你自己的** API Key，可选 DeepSeek、Kimi、通义千问、OpenAI 或 OpenRouter。
 
-## 6. How a candidate passes
+- 项目不提供公用 Key，费用由 Key 的所有者承担。
+- Key 只在内存里，不写入实验记录、报告或浏览器存储。刷新在线页面或关闭本机服务后需要重新填写。
+- 发给模型的是问题、假设、公式和失败原因，不包含行情数据。
 
-The [evaluator](alpha_agent/evaluation/evaluator.py) compares the factor on each date with the return over the next five observations for each asset. The [quality gate](alpha_agent/evaluation/quality_gate.py) checks all five conditions below using the [demo configuration](configs/demo.yaml).
+## 测试
 
-| Metric | Definition | Passing value |
-|---|---|---|
-| Valid ratio | Fraction of panel rows with a finite factor value | ≥ 0.80 |
-| Mean RankIC | Mean daily cross-sectional Spearman correlation | Finite, absolute value ≥ 0.01 |
-| `icir_5d` | Mean daily RankIC divided by its sample standard deviation | Finite, absolute value ≥ 0.10 |
-| Redundancy | Maximum absolute Pearson correlation against earlier accepted factors in the run | ≤ 0.70 |
-| Complexity | Counts calls, binary and unary operations, plus 0.5 per eligible numeric argument | ≤ 8 |
+```bash
+pytest -q
+```
 
-The two correlation cutoffs for RankIC and `icir_5d` are fixed in code. YAML controls the other thresholds. Despite its name, `max_formula_depth` limits a [complexity score](alpha_agent/dsl/complexity.py).
+目前 129 项全部通过，已在 pandas 2.2 和 3.1 上运行。覆盖非法公式、时间对齐、缺失数据、手算指标、质量门拒绝、实验记忆，以及命令行、HTTP 和引擎的结果一致性，以及用户的 Key 不会泄漏。
 
-The output also records mean daily Pearson IC, quantile returns, direction-adjusted top-minus-bottom spread and group monotonicity. Turnover measures the fraction of the current top group absent from the previous one, averaged across dates. The final score ranks candidates using these diagnostics. It does not estimate realized profit.
+## 局限
 
-## 7. Planned work
+- **没有证明任何因子在真实市场有效。** 内置的真实数据只有 8 只股票，按规则最高只能得到“证据不足”。
+- 分组涨跌不是策略收益，没有计入成本、滑点、停牌和涨跌停。
+- 样本外只有一段，不是滚动检验。反复查看会让它逐渐失效。
+- 多重检验校正只统计本机记录过的尝试。校准结果只适用于这类模拟市场，不能直接外推到真实市场。
+- 规则模板只懂成交量、涨跌和波动。遇到否定句或看不懂的条件，它会停下来说明，而不是猜。
+- 真实模型路径只用替身做过测试，没有用付费 API 评估过生成质量。
+- 语音输入由浏览器提供，部分浏览器会把录音发给其厂商处理；不支持时按钮不会出现。
 
-- Load and test the prompt contracts, then evaluate one critique and revision step against the single-pass baseline.
-- Persist aligned factor values for cross-run comparisons.
-- Add rolling out-of-sample tests and explicit transaction-cost assumptions.
+本项目不连接券商，不自动下单，不提供投资建议。
+
+## 许可
+
+代码使用 [MIT](LICENSE) 许可。数据来源与许可见 [data_sample](data_sample/README.md)。
