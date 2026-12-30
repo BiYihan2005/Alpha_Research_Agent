@@ -63,7 +63,7 @@ def conclude(record: dict) -> dict:
         return {"level": "none", "title": "没有得到可评估的候选", "text": "所有候选都在计算之前或计算中被拦下，请看每条的原因。"}
     if count["passed"]:
         note = {"synthetic": "数据是合成的，这只说明流程能找出植入的规律，不代表真实市场。",
-                "public": "这是历史数据上的结果，还需要更大的股票池和交易成本检验。"}.get(kind, "还需要更大的股票池和交易成本检验。")
+                "api": "这是真实历史行情上的结果。标的是现在挑的，也没有计入交易成本，不能当作可以赚钱的策略。"}.get(kind, "还需要更大的股票池和交易成本检验。")
         rest = judged - count["passed"]
         return {"level": "passed", "title": f"{judged} 个候选中有 {count['passed']} 个通过全部检验",
                 "text": (f"另外 {rest} 个没有通过。" if rest else "") + note}
@@ -91,7 +91,7 @@ def suggest(record: dict) -> list[dict]:
         return out
     broken = {c["id"] for c in lead["checks"] if not c["passed"]}
     if "sample" in broken:
-        add("data", "换用标的更多的数据", "少于 20 个标的时，一两只股票就能改变排序结果。", {"dataset": "stall"} if record["dataset"]["id"] == "us8" else None)
+        add("data", "换用标的更多的数据", "少于 20 个标的时，一两个就能改变排序结果。可以在“行情接口”里载入至少 20 个代码。")
     if "direction" in broken and lead["in_sample"]["rank_ic"] is not None:
         other = "higher" if answers["outcome"] == "lower" else "lower"
         add("flip", f"把“{'跑赢' if other == 'higher' else '跑输'}”作为新假设登记", "不能直接把符号翻过来当作通过。改方向是看过结果后的新假设，会计入尝试次数，门槛随之提高。",

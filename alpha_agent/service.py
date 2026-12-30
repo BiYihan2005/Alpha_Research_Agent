@@ -13,11 +13,13 @@ import json
 import math
 import re
 import uuid
+from datetime import date, timedelta
 
 import numpy as np
 
 from alpha_agent.data.loader import read_prices
 from alpha_agent.data.quality import DataQualityError
+from alpha_agent.datasets import market
 from alpha_agent.datasets.fields import describe
 from alpha_agent.datasets.library import BUILT_IN, Dataset, load_builtin, make_dataset
 from alpha_agent.dsl.operator_registry import list_operators
@@ -25,7 +27,7 @@ from alpha_agent.dsl.parser import canonical_formula
 from alpha_agent.dsl.validator import FormulaError, validate_formula
 from alpha_agent.evaluation.protocol import ENGINE_VERSION, ComputeError, EvalSpec, compute_factor, evaluate, label_matrix
 from alpha_agent.llm.base import LLMClient, LLMOutputError
-from alpha_agent.llm.chat_client import PROVIDERS, ChatClient
+from alpha_agent.llm.chat_client import PROVIDERS, ChatClient, list_models
 from alpha_agent.llm.mock_client import MockLLMClient
 from alpha_agent.memory.store import ExperimentStore, now
 from alpha_agent.research.diagnose import conclude, reason, stages, suggest
@@ -35,7 +37,7 @@ from alpha_agent.research.report import render_report
 EXAMPLES = [
     {"question": "短期交易量突然增加而股价上涨乏力时，未来五日收益是否可能反转？", "dataset": "stall"},
     {"question": "跌多了就会涨回来吗？", "dataset": "us8"},
-    {"question": "缩量下跌的股票，未来 5 日会反弹吗？", "dataset": "null"},
+    {"question": "波动小的，未来 5 日更赚钱吗？", "dataset": "us8"},
 ]
 
 
@@ -56,6 +58,17 @@ def clean(value):
     return value.item() if isinstance(value, np.generic) else value
 
 
+def rename(value, noun: str):
+    """The templates say “股票”. Other markets get their own word."""
+    if noun == "股票":
+        return value
+    if isinstance(value, dict):
+        return {k: rename(v, noun) for k, v in value.items()}
+    if isinstance(value, list):
+        return [rename(v, noun) for v in value]
+    return re.sub(r"[只支]股票", f"个{noun}", value).replace("股票", noun) if isinstance(value, str) else value
+
+
 def text(params: dict, key: str, limit: int, required: bool = True) -> str:
     value = params.get(key)
     if value is None and not required:
@@ -74,8 +87,10 @@ class ResearchService:
         self.runtime = runtime
         self.datasets: dict[str, Dataset] = {}
         self.active: dict[str, dict] = {}
+        self.market_keys: dict[str, str] = {}
+        self.download: market.Download | None = None
 
-    METHODS = ("status", "connect_model", "disconnect_model", "dataset", "upload", "bars", "selection", "plan", "validate", "start", "step", "history", "get", "report", "window", "next")
+    METHODS = ("status", "connect_model", "disconnect_model", "list_models", "market_start", "market_step", "market_forget", "export", "dataset", "upload", "bars", "selection", "plan", "validate", "start", "step", "history", "get", "report", "window", "next")
 
     def call(self, method: str, params: dict | None = None) -> dict:
         """Dispatch one request. Expected problems come back as ``{"error": ...}``."""
@@ -85,7 +100,7 @@ class ResearchService:
             if params is not None and not isinstance(params, dict):
                 raise RequestError("请求参数格式不正确。")
             return clean(getattr(self, method)(params or {}))
-        except (RequestError, PlanError, FormulaError, LLMOutputError, DataQualityError) as exc:
+        except (RequestError, market.MarketError, PlanError, FormulaError, LLMOutputError, DataQualityError) as exc:
             return {"error": str(exc)}
 
     def call_json(self, method: str, body: str) -> str:
@@ -97,18 +112,20 @@ class ResearchService:
 
     def load(self, dataset_id) -> Dataset:
         if not isinstance(dataset_id, str) or dataset_id not in self.datasets and dataset_id not in BUILT_IN:
-            raise RequestError("没有这份数据。")
+            raise RequestError("这份行情只保存在当时的页面里，请在“行情接口”重新获取。" if str(dataset_id).startswith(("api-", "user")) else "没有这份数据。")
         if dataset_id not in self.datasets:
             self.datasets[dataset_id] = load_builtin(dataset_id)
         return self.datasets[dataset_id]
 
     def status(self, _params: dict) -> dict:
-        extra = [{"id": d.id, **d.info} for d in self.datasets.values() if d.id not in BUILT_IN]
+        extra = [{"id": d.id, **d.info, "start": f"{d.dates[0]:%Y-%m-%d}", "end": f"{d.dates[-1]:%Y-%m-%d}"} for d in self.datasets.values() if d.id not in BUILT_IN]
         return {
             "engine": ENGINE_VERSION, "runtime": self.runtime, "sources": [{"id": "rules", "label": "规则模板", "about": "不使用模型。按关键词识别量、价、波动，套用固定模板。"},
                         {"id": "mock", "label": MockLLMClient.label, "about": "手写的固定回复，用来演示模型接入后的流程，包括一条故意写错的公式。不读取你的问题。"}]
             + ([{"id": "llm", "label": self.llm.label, "about": "由模型提出假设和公式，仍由同一套代码校验和评估。"}] if self.llm else []),
-            "providers": [{"id": k, "label": p["label"], "model": p["model"]} for k, p in PROVIDERS.items()], "examples": EXAMPLES,
+            "providers": [{"id": k, "label": p["label"], "model": p["model"], "keys": p["keys"]} for k, p in PROVIDERS.items()],
+            "markets": [{"id": k, **p, "connected": k in self.market_keys, "start": f"{market.today() - timedelta(days=p['days'])}", "end": f"{market.today() - timedelta(days=1)}"}
+                        for k, p in market.PROVIDERS.items()], "examples": EXAMPLES,
             "datasets": extra + [{"id": k, **{f: v for f, v in info.items() if f != "file"}} for k, info in BUILT_IN.items()],
             "operators": [{"signature": s.signature, "about": s.description, "category": s.category} for s in list_operators(implemented=True)],
             "spec": EvalSpec().to_dict(),
@@ -116,15 +133,87 @@ class ResearchService:
 
     def connect_model(self, params: dict) -> dict:
         """Use the caller's own key. It stays in memory and is never part of a record."""
+        client = ChatClient(text(params, "api_key", 400), text(params, "model", 100), self.model_url(params))
+        client.check()
+        self.llm = client
+        return self.status({})
+
+    def list_models(self, params: dict) -> dict:
+        return {"models": list_models(text(params, "api_key", 400), self.model_url(params))}
+
+    @staticmethod
+    def model_url(params: dict) -> str:
         provider = PROVIDERS.get(str(params.get("provider")))
         if provider is None:
             raise RequestError("不支持这个模型服务商。")
-        self.llm = ChatClient(text(params, "api_key", 400), text(params, "model", 100), provider["base_url"])
-        return self.status({})
+        return provider["base_url"] or text(params, "base_url", 200)
 
     def disconnect_model(self, _params: dict) -> dict:
         self.llm = None
         return self.status({})
+
+    # -- market data ---------------------------------------------------------
+    def market_start(self, params: dict) -> dict:
+        """Prepare a download. The key is kept in memory until ``market_forget`` or the process ends."""
+        provider = params.get("provider")
+        if provider not in market.PROVIDERS:
+            raise RequestError("不支持这个行情服务。")
+        about = market.PROVIDERS[provider]
+        if not about["browser"] and self.runtime.startswith("浏览器"):
+            raise RequestError(f"{about['label']} 不允许网页直接访问，请在本机版使用。")
+        key = text(params, "api_key", 400, required=False) or self.market_keys.get(provider, "")
+        if about["key"] and not key:
+            raise RequestError(f"请填写你自己的 {about['label']} Key。")
+        if key and (not key.isascii() or not key.isprintable() or " " in key):
+            raise RequestError("API Key 含有空格或特殊字符，请重新复制。")
+        symbols = market.clean_symbols(provider, text(params, "symbols", 3000))
+        try:
+            start, end = date.fromisoformat(text(params, "start", 10)), date.fromisoformat(text(params, "end", 10))
+        except ValueError as exc:
+            raise RequestError("日期格式不正确。") from exc
+        end = min(end, market.today() - timedelta(days=1))
+        if not 180 <= (end - start).days <= 3660:
+            raise RequestError("时间范围需要在半年到十年之间。")
+        self.download = market.Download(provider, key, symbols, start, end)
+        return {"status": "running", "done": 0, "total": len(symbols), "failed": [], "wait": 0, "symbol": symbols[0]}
+
+    def market_step(self, _params: dict) -> dict:
+        """Fetch one code. When all are done, the prices become a normal dataset."""
+        job = self.download
+        if job is None:
+            raise RequestError("没有正在进行的下载。")
+        try:
+            wait = job.step()
+            if job._key and job.frames:  # Only a key that has worked is remembered.
+                self.market_keys[job.provider] = job._key
+            reply = {"status": "running", "done": job.position, "total": len(job.symbols), "failed": job.failed, "wait": round(wait), "symbol": job.symbols[min(job.position, len(job.symbols) - 1)]}
+            if not job.done:
+                return reply
+            raw, info = job.result()
+            data = make_dataset(f"api-{job.provider}", raw, info)
+        except (market.MarketError, DataQualityError) as exc:
+            self.download = None
+            if getattr(exc, "kind", "") == "auth":
+                self.market_keys.pop(job.provider, None)
+            raise
+        self.download = None
+        self.add_dataset(data)
+        return {**reply, "status": "done", "dataset": data.summary()}
+
+    def market_forget(self, params: dict) -> dict:
+        self.market_keys.pop(params.get("provider") if isinstance(params.get("provider"), str) else "", None)
+        self.download = None
+        return self.status({})
+
+    def export(self, params: dict) -> dict:
+        """The user's own download as CSV, so it need not be fetched twice."""
+        data = self.load(params.get("dataset"))
+        if data.info["kind"] != "api":
+            raise RequestError("只有通过行情接口取得的数据可以导出。")
+        columns = ["open", "high", "low", "close", "volume", "amount", "vwap"]
+        rows = data.panel[columns].dropna(subset=columns[:5]).reset_index()
+        rows["date"] = rows["date"].dt.strftime("%Y-%m-%d")
+        return {"name": f"{data.id}-{rows['date'].iloc[-1]}.csv", "csv": rows.to_csv(index=False, float_format="%.10g")}
 
     def dataset(self, params: dict) -> dict:
         data = self.load(params.get("dataset"))
@@ -179,10 +268,11 @@ class ResearchService:
             raise RequestError("选区首尾缺少价格，请换一段。")
         crowd = "放量" if ratio > 1.25 else "缩量" if ratio < 0.8 else ""
         move = "上涨" if percentile > 0.65 and gain > 0 else "下跌" if percentile < 0.35 and gain < 0 else "涨不动"
+        noun = data.info.get("noun", "股票")
         facts = [f"{asset}，{dates[a]} 至 {dates[b]}，{b - a + 1} 个交易日。",
                  f"收盘价变化 {gain:+.1%}，在 {int(change.notna().sum())} 个标的中强于 {max(percentile - 1 / len(change), 0):.0%}。",
                  f"日均成交量是此前 20 日的 {ratio:.2f} 倍。" if math.isfinite(ratio) else "选区之前不足 5 日，无法比较成交量。"]
-        return {"facts": facts, "question": f"像 {asset} 这段走势一样{crowd}{move}的股票，未来 5 日相对其他股票会怎样？",
+        return {"facts": facts, "question": f"像 {asset} 这段走势一样{crowd}{move}的{noun}，未来 5 日相对其他{noun}会怎样？",
                 "note": "一段走势只能提出问题，不能回答问题。没有显示选区之后的涨跌，避免先看到答案再定方向。"}
 
     # -- plan ---------------------------------------------------------------
@@ -212,6 +302,10 @@ class ResearchService:
             plan = RulePlanner().plan(question, answers)
         else:
             raise RequestError("不支持的候选来源。")
+        noun = data.info.get("noun", "股票")
+        for part in ("hypothesis", "choices", "notes", "candidates"):
+            if part in plan:
+                plan[part] = rename(plan[part], noun)
         plan["dataset"], plan["mode"], plan["parent_run_id"] = data.id, mode, params.get("parent_run_id")
         for item in plan["candidates"]:
             item["validation"] = validate_formula(item["formula"])
@@ -299,7 +393,8 @@ class ResearchService:
             entry["experiment_id"] = self.store.save_experiment(record, clean(entry))
         if not any(r["status"] == "pending" for r in record["results"]):
             record["status"] = "done"
-            record["conclusion"], record["suggestions"] = conclude(record), suggest(clean(record))
+            noun = record["dataset"].get("noun", "股票")
+            record["conclusion"], record["suggestions"] = rename(conclude(record), noun), rename(suggest(clean(record)), noun)
             self.store.save_run(clean(record))
             del self.active[record["run_id"]]
         return record

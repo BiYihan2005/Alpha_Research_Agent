@@ -54,7 +54,7 @@ def check_raw_prices(df: pd.DataFrame) -> list[dict]:
     jump = ordered.groupby("asset")["close"].transform(lambda s: s / s.shift(1) - 1).abs()
     jumps = int((jump > 0.5).sum())
     add("jumps", "异常跳价", "warn" if jumps else "pass",
-        f"有 {jumps} 处单日涨跌超过 50%，请核对是否有未复权的拆股。" if jumps else "没有超过 50% 的单日跳价。")
+        f"有 {jumps} 处单日涨跌超过 50%，请核对是真实行情，还是拆股后没有复权。" if jumps else "没有超过 50% 的单日跳价。")
 
     add("size", "样本规模", "pass" if assets >= 20 and days >= 120 else "warn",
         f"{assets} 个标的、{days} 个交易日。" + ("" if assets >= 20 and days >= 120 else "少于 20 个标的或 120 日，排序类指标噪声很大，最高只能得到“证据不足”。"))

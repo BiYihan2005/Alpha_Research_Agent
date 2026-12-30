@@ -70,8 +70,11 @@ def dist(tmp_path_factory):
 
 def test_stored_examples_match_a_fresh_run(dist, run):
     snapshot = json.loads((dist / "data" / "snapshot.json").read_text(encoding="utf-8"))
-    assert len(snapshot["runs"]) == 5
+    real = [r for r in snapshot["runs"].values() if r["dataset"]["kind"] == "api"]
+    assert len(real) == 3 and all("close" not in r for r in real) and len(snapshot["runs"]) == 8
     for stored in snapshot["runs"].values():
+        if stored in real:  # Needs the network. scripts/real_example.py makes these again.
+            continue
         fresh = run(ResearchService(), stored["question"], stored["dataset"]["id"], mode=stored["mode"])
         assert stable(fresh) == stable(stored)
 

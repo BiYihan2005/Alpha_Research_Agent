@@ -24,9 +24,7 @@ def provider(monkeypatch):
 
     def send(url, headers, body, timeout):
         sent.append((url, headers, json.loads(body)))
-        system = sent[-1][2]["messages"][0]["content"]
-        reply = [{"name": "idea", "title": "想法", "logic": "l", "formula": JOINT}] if len(sent) > 1 else {"statement": "放量滞涨后跑输。", "outcome": "lower"}
-        assert system
+        reply = [{"name": "idea", "title": "想法", "logic": "l", "formula": JOINT}] if len(sent) > 2 else {"statement": "放量滞涨后跑输。", "outcome": "lower"}
         return 200, json.dumps({"choices": [{"message": {"content": f"```json\n{json.dumps(reply)}\n```"}}]})
 
     monkeypatch.setattr(chat_client, "send", send)
@@ -52,7 +50,7 @@ def test_key_reaches_only_the_provider(tmp_path, provider, run):
     assert KEY not in seen
 
 
-def test_disconnect_forgets_the_key(service):
+def test_disconnect_forgets_the_key(service, provider):
     service.call("connect_model", LINK)
     assert [s["id"] for s in service.call("disconnect_model")["sources"]] == ["rules", "mock"]
     assert service.llm is None
@@ -61,15 +59,27 @@ def test_disconnect_forgets_the_key(service):
 @pytest.mark.parametrize("status, words", [(401, "Key 无效"), (402, "余额"), (404, "模型"), (429, "额度"), (500, "500"), (0, "连接不上")])
 def test_provider_errors_are_explained_without_the_key(monkeypatch, service, status, words):
     monkeypatch.setattr(chat_client, "send", lambda *a: (status, f"Incorrect API key provided: {KEY}"))
-    service.call("connect_model", LINK)
-    error = service.call("plan", {"question": "放量会跌吗", "dataset": "stall", "mode": "llm"})["error"]
+    error = service.call("connect_model", LINK)["error"]
     assert words in error and KEY not in error
+    assert service.llm is None
 
 
 @pytest.mark.parametrize("change", [{"provider": "http://evil.example"}, {"api_key": ""}, {"api_key": "a b"}, {"api_key": "中文"}, {"model": ""}])
 def test_unusable_connection_is_refused(service, change):
     assert service.call("connect_model", {**LINK, **change})["error"]
     assert service.llm is None
+
+
+def test_any_compatible_service_can_be_added(service, provider, monkeypatch):
+    own = {**LINK, "provider": "custom", "base_url": "https://relay.example/v1/"}
+    assert service.call("connect_model", {**own, "base_url": "http://relay.example/v1"})["error"]
+    assert service.call("connect_model", {**own, "base_url": "http://localhost.evil.example/v1"})["error"]
+    assert "error" not in service.call("connect_model", {**own, "base_url": "http://localhost:11434/v1"})
+    assert "error" not in service.call("connect_model", own)
+    assert provider[-1][0] == "https://relay.example/v1/chat/completions"
+    listing = json.dumps({"data": [{"id": "b-chat"}, {"id": "text-embedding-3"}, {"id": "a-chat"}]})
+    monkeypatch.setattr(chat_client.net, "request", lambda method, url, headers: (200, listing) if url == "https://relay.example/v1/models" else (404, ""))
+    assert service.call("list_models", own) == {"models": ["a-chat", "b-chat"]}
 
 
 def test_request_over_real_http():
