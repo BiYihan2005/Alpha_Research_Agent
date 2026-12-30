@@ -40,16 +40,25 @@ class ReportAgent:
         report_path = Path(path)
         report_path.parent.mkdir(parents=True, exist_ok=True)
         df = pd.DataFrame(results).sort_values("final_score", ascending=False) if results else pd.DataFrame()
-        best = df.iloc[0].to_dict() if not df.empty else {}
         accepted = df[df["status"] == "accepted"] if not df.empty and "status" in df else pd.DataFrame()
+        best = accepted.iloc[0].to_dict() if not accepted.empty else {}
+        provider = (data_context or {}).get("provider", "未指定")
+        notice = "> 本报告仅用于记录研究流程，不构成投资建议。"
+        if provider == "sample":
+            notice += (
+                "样本为合成数据，生成器将前 5 日对数收益之和乘以 -0.35 加入当日对数收益。"
+                "反转因子的 RankIC 会受这一设定影响，不能据此推断真实市场表现。"
+            )
 
         lines = [
             "# Alpha Research Agent 实验报告",
             "",
+            notice,
+            "",
             f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
             "",
             "## 0. 运行上下文",
-            f"- 数据源提供器：{(data_context or {}).get('provider', 'sample')}",
+            f"- 数据源提供器：{provider}",
             f"- 字段覆盖情况：{(data_context or {}).get('field_coverage', {})}",
             f"- 灵感来源：{[card.get('source_name') for card in (idea_cards or [])]}",
             f"- 算子覆盖情况：{operator_context or {}}",
@@ -70,7 +79,7 @@ class ReportAgent:
         lines.extend(["", "## 3.1 使用的灵感卡片"])
         for card in idea_cards or []:
             lines.append(f"- `{card.get('idea_id')}` [{card.get('source_type')}:{card.get('source_name')}]: {card.get('title')}")
-        lines.extend(["", "## 4. 因子评价结果排行榜"])
+        lines.extend(["", "## 4. 因子评价结果排行榜", ""])
         if df.empty:
             lines.append("无可展示结果。")
         else:
@@ -90,12 +99,12 @@ class ReportAgent:
                 "factor_name": "因子名称",
                 "status": "状态",
                 "mean_rank_ic_5d": "5日平均RankIC",
-                "icir_5d": "5日ICIR",
-                "group_return_spread_5d": "5日分组收益差",
-                "turnover": "换手率",
+                "icir_5d": "5日RankIC均值与标准差之比",
+                "group_return_spread_5d": "5日分组收益差（方向调整后）",
+                "turnover": "最高组成员更替率",
                 "valid_ratio": "有效覆盖率",
                 "complexity_score": "复杂度",
-                "max_corr_with_existing": "与已入库因子最大相关性",
+                "max_corr_with_existing": "与本轮先前通过因子的最大绝对相关性",
                 "final_score": "综合评分",
             }
             table = df[display_cols].round(4).rename(columns=column_labels)
@@ -104,11 +113,13 @@ class ReportAgent:
         for result in results:
             reasons = "; ".join(result.get("failure_reasons") or ["通过质量门槛"])
             lines.append(f"- `{result['factor_name']}`: {result['status']}，{reasons}")
-        lines.extend(["", "## 6. 最佳因子解释"])
+        lines.extend(["", "## 6. 通过筛选的最高分因子"])
         if best:
-            lines.append(f"`{best.get('factor_name')}` 综合评分最高，公式为 `{best.get('formula')}`。")
+            lines.append(f"`{best.get('factor_name')}` 在通过筛选的因子中综合评分最高，公式为 `{best.get('formula')}`。")
             lines.append("综合评分仅用于研究排序，不代表真实投资收益。")
-        lines.extend(["", "## 7. 入库因子"])
+        else:
+            lines.append("本轮无符合条件的因子。")
+        lines.extend(["", "## 7. 本轮通过筛选的因子"])
         if accepted.empty:
             lines.append("本轮没有因子通过质量门槛。")
         else:
@@ -126,9 +137,8 @@ class ReportAgent:
                 str(feishu_status or {"enabled": False}),
                 "",
                 "## 10. 本地运行信息",
-                "- 数据源：本地 sample CSV",
-                "- 存储：SQLite",
-                "- 声明：仅用于研究流程演示与因子实验记录，不构成投资建议。",
+                f"- 数据源：{provider}",
+                "- 存储：SQLite 记录本轮全部候选，含未通过筛选的因子。",
                 "",
             ]
         )

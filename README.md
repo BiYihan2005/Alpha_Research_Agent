@@ -23,73 +23,27 @@ Alpha Research Agent is designed around these problems: the LLM is responsible f
 
 ---
 
-## 2. Design Philosophy
+## 2. What the demo verifies
 
-This project follows several design principles:
+**Synthetic data.** The [generator](alpha_agent/data/sample_generator.py) adds `-0.35` times the sum of the previous five log returns to each new log return, using fewer observations at the start. This builds short-term reversal into the sample. The leading reversal formula's mean RankIC of 0.3354 in the [example report](examples/demo_report_example.md) reflects that design. The exact score depends on the seed and formula. It provides no evidence of a tradable signal.
 
-### 2.1 LLM generates; tools verify
+**Implemented.** The offline run passes five fixed formulas through the same DSL validator, pandas evaluator and quality gate as model proposals. It computes IC, RankIC, group returns and turnover, then records both accepted and rejected candidates in SQLite, CSV and Markdown.
 
-The LLM may generate investment hypotheses and candidate formulas, but it cannot bypass local validation. All candidate expressions must go through the DSL validator. Only after passing the field whitelist, operator whitelist, AST safety checks, and signature checks will they be passed to the evaluator for computation.
+**Missing.** The demo runs one generation pass. It never invokes `CritiqueAgent` or loads the four Markdown prompt files. The redundancy check compares a candidate with earlier accepted factors in the same run. [FactorStore.get_existing_factor_values()](alpha_agent/memory/factor_store.py) still returns an empty list. The `market_cap_neutralize` helper is an unimplemented identity placeholder outside the DSL registry.
 
-### 2.2 Research workflow should be reproducible
-
-The project retains the `--mock-llm` mode. Mock mode uses fixed structured outputs and is suitable when there is no API key, the network is unavailable, or stable experiment reproduction is required. The real LLM mode and mock mode share the same downstream validation, computation, evaluation, storage, and reporting workflow.
-
-### 2.3 Formula language should be constrained but extensible
-
-The current DSL follows a WorldQuant-style expression format, but only implements a locally executable safe subset. Unimplemented operators can first be added to the registry as metadata, and then gradually supplemented with pandas implementations and tests.
-
-### 2.4 Data providers should share one normalized panel format
-
-All data sources need to be converted into a unified `MultiIndex(date, asset)` panel format, so that the evaluator and DSL parser do not directly depend on the raw format of any specific data platform.
-
-### 2.5 Report is part of the research artifact
-
-Each experiment outputs not only CSV metrics but also a Markdown research report, recording the research goal, structured hypotheses, inspiration cards, candidate formulas, evaluation results, failure reasons, and next-round optimization directions.
+**Research limits.** Real-market evaluation would require point-in-time data, a survivorship-aware universe, neutralization, rolling out-of-sample tests, transaction costs and portfolio analysis. The project gives no investment advice or guarantee of economic validity. It has no broker connection, order placement, live trading, automatic platform login, alpha submission or private dataset scraping.
 
 ---
 
 ## 3. End-to-End Workflow
 
 ```text
-Natural-language research goal
-        |
-        v
-+----------------------+       +----------------------+
-| Inspiration Retriever| ----> | IdeaCard Collection  |
-| user / site / paper  |       | structured sources   |
-+----------------------+       +----------------------+
-        |                                |
-        v                                v
-+----------------------+       +----------------------+
-| HypothesisAgent      | ----> | FormulaAgent         |
-| investment thesis    |       | DSL candidates       |
-+----------------------+       +----------------------+
-        |                                |
-        +---------------+----------------+
-                        v
-+------------------------------------------------+
-| DSL Validator                                  |
-| AST whitelist / field whitelist / operator sig |
-+------------------------------------------------+
-                        |
-                        v
-+----------------------+       +----------------------+
-| Data Provider        | ----> | Factor Evaluator     |
-| sample / csv / yfin  |       | IC / RankIC / groups |
-+----------------------+       +----------------------+
-                        |
-                        v
-+----------------------+       +----------------------+
-| Quality Gate         | ----> | SQLite Memory        |
-| accept / reject      |       | factor experiment DB |
-+----------------------+       +----------------------+
-                        |
-                        v
-+------------------------------------------------+
-| Markdown Research Report                       |
-| local file, optional Feishu/Lark CLI publishing |
-+------------------------------------------------+
+Research goal → HypothesisAgent ─┐
+User idea or site hint → IdeaCards ─┴→ FormulaAgent → DSL validation
+                                                        ├─ invalid → rejection reason
+Panel from data provider ───────────────────────────────┴─ valid → compute → evaluate → quality gate
+All candidates → SQLite + CSV + Markdown → optional Feishu/Lark publication
+```
 
 ---
 
@@ -98,7 +52,7 @@ Natural-language research goal
 ```text
 Alpha_Research_Agent/
 ├── alpha_agent/
-│   ├── agents/                    # Hypothesis / Formula / Critique / Report agents
+│   ├── agents/                    # Hypothesis / Formula / Report, unused Critique
 │   ├── data/                      # legacy sample data helpers
 │   ├── datasets/                  # provider abstraction, field registry, quality checks
 │   ├── dsl/                       # parser, validator, operators, aliases, complexity scoring
@@ -107,7 +61,7 @@ Alpha_Research_Agent/
 │   ├── integrations/              # optional Feishu/Lark CLI bridge
 │   ├── llm/                       # mock client and DeepSeek-compatible client
 │   ├── memory/                    # SQLite schema and FactorStore
-│   └── prompts/                   # detailed prompt contracts for each agent
+│   └── prompts/                   # design notes, not loaded at runtime
 ├── configs/
 │   └── demo.yaml                  # default local run configuration
 ├── data_sample/
@@ -175,12 +129,15 @@ pip install -e ".[dev,yfinance]"
 python scripts/run_demo.py --config configs/demo.yaml --mock-llm
 ```
 
-This does not require any API key. It uses deterministic mock outputs and writes:
+The mock run needs no API key. Complete terminal output from Python 3.12 on the bundled synthetic panel
 
-```text
-outputs/factor_results.csv
-reports/latest_report.md
-alpha_agent.db
+```console
+$ make demo
+python scripts/run_demo.py --config configs/demo.yaml --mock-llm
+Alpha Research Agent demo completed. candidates=5 accepted=4
+Report: reports/latest_report.md
+Results: outputs/factor_results.csv
+Database: alpha_agent.db
 ```
 
 ### 6.2 Run with a user idea
@@ -276,7 +233,7 @@ Security notes:
 
 ## 8. Factor DSL
 
-The DSL is designed as a safe, restricted expression language. It supports arithmetic operations, cross-sectional transformations, time-series rolling operations and group operations.
+The DSL is a restricted expression language. It supports arithmetic operations, cross-sectional transformations, time-series rolling operations and group operations.
 
 Examples:
 
@@ -297,16 +254,32 @@ Compatibility aliases:
 | `ts_std` | `ts_std_dev` |
 | `ts_cov` | `ts_covariance` |
 
-A formula is accepted only if it passes all validation layers:
+### DSL validation boundaries
 
-1. Python AST node whitelist;
-2. variable whitelist from the local panel schema;
-3. operator whitelist from `operator_registry.json`;
-4. function signature and arity check;
-5. unsupported-operator rejection;
-6. formula complexity score.
+The [validator](alpha_agent/dsl/validator.py) rejects these examples before evaluation.
 
-More details: [`docs/operator_system.md`](docs/operator_system.md).
+| Check | Example | Reason |
+|---|---|---|
+| Direct calls only | `__import__('os').system('...')` | Attribute calls are outside the allowed syntax |
+| Field allowlist | `rank(pe_ratio)`, `rank(ret_fwd_5d)` | Unknown fields and forward labels are excluded |
+| Operator status | `trade_when(open, close, volume)` | Registered as metadata only |
+| Argument count | `ts_delta(close)` | Missing window |
+| Field used as a function | `open(close)` | `open` may only be a field |
+| Negative lag | `ts_delay(close, -5)` | A negative shift would expose future observations |
+| Zero or computed window | `ts_mean(close, 0)`, `delta(close, 1 - 6)` | Windows require a positive integer literal |
+| No data field | `rank(5)` | The expression never reads the panel |
+
+The validator alone cannot resolve the following cases.
+
+| Case | Example | What still matters |
+|---|---|---|
+| Data timing | `rank(close)` used before the close | The caller must check timestamps and execution assumptions |
+| Constant output | `close - close` | The quality gate rejects the undefined RankIC after calculation |
+| Type mismatch | `rank(5) + close` | The expression has a field, yet `rank` expects a Series |
+| Minimum observations | `ts_mean(close, 1)` | The pandas implementation requires at least two observations |
+| Resource usage | A very large window | The evaluator has no time or memory budget |
+
+The [parser](alpha_agent/dsl/parser.py) uses Python `eval` with builtins disabled after validation. This provides no process isolation. Review formulas before running them. See [operator metadata and checks](docs/operator_system.md).
 
 ---
 
@@ -341,16 +314,16 @@ The local evaluator computes a compact but useful set of early-stage factor diag
 |---|---|
 | IC | correlation between factor value and forward return |
 | RankIC | Spearman rank correlation, usually more robust to outliers |
-| ICIR | mean IC divided by IC volatility |
-| group return spread | top-minus-bottom quantile return difference |
+| `icir_5d` | mean daily RankIC divided by its sample standard deviation |
+| group return spread | top-minus-bottom quantile return difference adjusted for expected direction |
 | monotonicity | whether sorted groups show ordered future returns |
 | turnover | approximate top-bucket membership change |
 | valid ratio | non-null factor coverage |
-| max correlation with existing | redundancy proxy against accepted factors |
-| complexity score | expression depth and operator complexity proxy |
+| max correlation with existing | maximum absolute correlation with earlier accepted factors in the current run |
+| complexity score | counts calls, arithmetic operations and eligible literals |
 | final score | research ranking score, not a performance guarantee |
 
-The quality gate currently rejects candidates with insufficient coverage, weak RankIC/ICIR, excessive correlation with existing factors, or excessive formula complexity. These thresholds are configurable in `configs/demo.yaml`.
+The quality gate currently rejects candidates with insufficient coverage, weak RankIC/ICIR, excessive correlation with existing factors, or excessive formula complexity. Coverage, correlation and complexity limits are configurable in `configs/demo.yaml`. RankIC and ICIR cutoffs are fixed in the [gate](alpha_agent/evaluation/quality_gate.py).
 
 ---
 
@@ -378,16 +351,14 @@ More details: [`docs/inspiration_system.md`](docs/inspiration_system.md).
 
 ## 12. Agent Prompts
 
-Detailed prompt contracts are stored under `alpha_agent/prompts/`:
+[Markdown prompt contracts](alpha_agent/prompts/) document the intended inputs and outputs.
 
-| Prompt file | Role |
+| File | Runtime behavior |
 |---|---|
-| `hypothesis_prompt.md` | transform a research goal into a structured investment hypothesis |
-| `formula_prompt.md` | generate executable DSL formula candidates under registry constraints |
-| `critique_prompt.md` | review formula logic, leakage risk, redundancy and implementation risk |
-| `report_prompt.md` | write a reproducible Markdown research report |
-
-The prompt files are written as explicit contracts: role, input schema, output schema, hard constraints, failure handling and examples. They are intentionally more detailed than the minimal strings currently embedded in the Python agent classes, so they can be used directly in future prompt-loading refactors.
+| `hypothesis_prompt.md` | Unloaded. HypothesisAgent uses inline strings. |
+| `formula_prompt.md` | Unloaded. FormulaAgent uses inline strings. |
+| `critique_prompt.md` | Unloaded. CritiqueAgent is outside the demo. |
+| `report_prompt.md` | Unloaded. ReportAgent formats metrics directly in Python. |
 
 ---
 
@@ -420,24 +391,7 @@ More details: [`docs/feishu_cli_usage.md`](docs/feishu_cli_usage.md).
 
 ---
 
-## 14. Research Boundaries
-
-The current prototype intentionally does not perform the following actions:
-
-- no broker connection;
-- no order placement;
-- no live trading;
-- no automatic login to WorldQuant BRAIN or other closed platforms;
-- no automatic alpha submission;
-- no scraping of private or permissioned datasets;
-- no guarantee that any generated factor is economically valid;
-- no investment advice.
-
-The project should be treated as a research workflow prototype. Any candidate factor requires stricter point-in-time data, survivorship-bias checks, transaction-cost modeling, universe construction, neutralization, sample-out validation and portfolio-level analysis before being considered in a real investment context.
-
----
-
-## 15. Roadmap
+## 14. Roadmap
 
 Near-term engineering improvements:
 
