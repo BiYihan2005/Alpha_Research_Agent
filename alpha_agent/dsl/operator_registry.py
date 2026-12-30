@@ -29,6 +29,7 @@ class OperatorSpec:
     output_type: str
     min_args: int
     max_args: int
+    window_args: tuple[tuple[str, int], ...] = ()  # (keyword, zero-based position)
 
 
 @lru_cache(maxsize=1)
@@ -50,6 +51,7 @@ def load_operator_registry() -> dict[str, OperatorSpec]:
             output_type=row["output_type"],
             min_args=int(row["min_args"]),
             max_args=int(row["max_args"]),
+            window_args=tuple(row.get("window_args", {}).items()),
         )
         registry[spec.name] = spec
         for alias in spec.aliases:

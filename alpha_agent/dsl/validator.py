@@ -29,6 +29,21 @@ def normalize_formula(formula: str) -> str:
     return re.sub(r"\breturn\b", "returns", formula)
 
 
+def _window_error(call: ast.Call, window: ast.expr) -> str | None:
+    """Only allow positive integer literals, without evaluating expressions."""
+    negative = isinstance(window, ast.UnaryOp) and isinstance(window.op, ast.USub)
+    if isinstance(window, ast.UnaryOp) and isinstance(window.op, (ast.USub, ast.UAdd)):
+        window = window.operand
+    # bool is an int subclass. Reject it along with floats, strings and expressions.
+    if not isinstance(window, ast.Constant) or type(window.value) is not int:
+        return f"Window in {ast.unparse(call)} must be a positive integer literal."
+    if window.value == 0:
+        return f"Zero window in {ast.unparse(call)}: rolling(0) is undefined in this DSL."
+    if negative:
+        return f"Negative window in {ast.unparse(call)} introduces look-ahead bias."
+    return None
+
+
 class FormulaValidator(ast.NodeVisitor):
     """Reject expressions outside the small factor DSL."""
 
@@ -78,11 +93,27 @@ class FormulaValidator(ast.NodeVisitor):
             self.error = f"Unsupported operator in local V0.5 engine: {name}"
             self.error_type = "unsupported_operator"
             return
+        if any(kw.arg is None for kw in node.keywords):
+            self.error = "Keyword argument unpacking is not supported."
+            self.error_type = "signature"
+            return
         supplied = len(node.args) + len(node.keywords)
         if supplied < spec.min_args or supplied > spec.max_args:
             self.error = f"Invalid argument count for {name}: expected {spec.signature}, got {supplied} args"
             self.error_type = "signature"
             return
+        for keyword, position in spec.window_args:
+            windows = node.args[position : position + 1]
+            windows.extend(kw.value for kw in node.keywords if kw.arg == keyword)
+            if len(windows) != 1:
+                self.error = f"Expected one window argument '{keyword}' in {spec.signature}."
+                self.error_type = "signature"
+                return
+            error = _window_error(node, windows[0])
+            if error:
+                self.error = error
+                self.error_type = "invalid_window"
+                return
         self.used_operators.add(spec.name)
         for arg in node.args:
             self.visit(arg)
@@ -110,6 +141,9 @@ def validate_formula(formula: str) -> dict:
         return {"ok": False, "error": str(exc), "used_operators": [], "used_variables": []}
     validator = FormulaValidator()
     validator.visit(tree)
+    if validator.error is None and not validator.used_variables:
+        validator.error = "Formula must reference at least one data field."
+        validator.error_type = "no_variable"
     return {
         "ok": validator.error is None,
         "error": validator.error,

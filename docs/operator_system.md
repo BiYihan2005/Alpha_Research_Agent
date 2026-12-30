@@ -37,55 +37,20 @@ These expressions are parsed through Python AST but evaluated only after whiteli
 | File | Responsibility |
 |---|---|
 | `alpha_agent/dsl/operators.py` | pandas implementations of executable operators |
-| `alpha_agent/dsl/operator_registry.json` | metadata: category, signature, aliases, implementation status |
+| `alpha_agent/dsl/operator_registry.json` | category, signature, window positions, aliases and implementation status |
 | `alpha_agent/dsl/operator_registry.py` | registry loading and coverage diagnostics |
 | `alpha_agent/dsl/aliases.py` | compatibility aliases such as `delta -> ts_delta` |
 | `alpha_agent/dsl/validator.py` | AST, variable, operator and signature validation |
-| `alpha_agent/dsl/parser.py` | safe formula evaluation on normalized panels |
+| `alpha_agent/dsl/parser.py` | restricted formula evaluation on normalized panels |
 | `alpha_agent/dsl/complexity.py` | formula complexity scoring |
 
 ---
 
 ## 4. Validation pipeline
 
-A formula passes through the following checks:
+The validator parses the formula in expression mode, allows a small set of AST nodes and checks direct calls against the registry. It rejects unknown names, unsupported operators, wrong argument counts, invalid windows and formulas that never reference an allowed data field. A forward label such as `ret_fwd_5d` is available to the evaluator but excluded from the formula namespace.
 
-```text
-raw formula string
-    |
-    v
-parse to AST
-    |
-    v
-AST node whitelist
-    |
-    v
-variable whitelist
-    |
-    v
-operator registry lookup
-    |
-    v
-function signature / arity check
-    |
-    v
-unsupported-operator rejection
-    |
-    v
-complexity score
-    |
-    v
-safe local evaluation
-```
-
-The validator should reject formulas before evaluation if they use:
-
-- undefined variables;
-- unsupported operators;
-- wrong number of arguments;
-- arbitrary function calls;
-- imports, attributes, comprehensions or lambdas;
-- suspicious future labels such as `ret_fwd_5d`.
+The parser checks the referenced fields against the input panel before computing the factor. Complexity scoring and the quality gate run **after** computation. These checks do not guarantee that the input data were available as of the signal date.
 
 ---
 
@@ -130,7 +95,9 @@ ts_rank, ts_corr, ts_covariance, ts_zscore, ts_scale,
 ts_decay_linear, ts_arg_max, ts_arg_min, ts_product, ts_count_nans
 ```
 
-These operate within each asset through time. Rolling windows should be positive integers and should reflect the hypothesized horizon.
+These operate within each asset through time. `window_args` maps the Python keyword to its zero-based position. For instance, `ts_delay(x, n)` uses `{"n": 1}` and `ts_corr(x, y, n)` uses `{"n": 2}`. Aliases share the canonical operator's checks.
+
+Windows must be positive integer literals. The validator rejects zero, negative lags, booleans, floats, strings and calculated windows such as `1 - 6`. A positive window may still be too short for the operator's minimum observation count.
 
 Example:
 
@@ -186,15 +153,7 @@ If a generated formula uses a metadata-only operator, validation should reject i
 
 ## 8. Complexity scoring
 
-Formula complexity is used as a rough interpretability and overfitting proxy. It can reflect:
-
-- number of function calls;
-- nesting depth;
-- binary operations;
-- windowed transformations;
-- group operations.
-
-A higher complexity score is not always bad, but complex formulas should need stronger empirical evidence and better economic justification. The default quality gate rejects formulas above the configured `max_formula_depth` threshold.
+The score counts calls, binary operations and unary operations, with an extra 0.5 for each numeric literal after the first positional argument in a call. The quality gate compares this score to `max_formula_depth`, despite the configuration key's name. It does not measure nesting depth.
 
 ---
 
@@ -210,16 +169,22 @@ Checklist:
 6. Add one realistic formula example.
 7. Update this document if it creates a new operator family.
 
-Minimal metadata example:
+Example registry entry for an existing time-series operator
 
 ```json
 {
-  "name": "ts_median",
-  "category": "time_series",
-  "signature": ["series", "window"],
-  "description": "Rolling median within each asset.",
+  "name": "ts_mean",
+  "category": "Time Series",
+  "signature": "ts_mean(x, n)",
+  "description": "Rolling mean.",
   "implemented": true,
-  "aliases": []
+  "aliases": [],
+  "implementation": "ts_mean",
+  "input_type": "series",
+  "output_type": "series",
+  "min_args": 2,
+  "max_args": 2,
+  "window_args": {"n": 1}
 }
 ```
 
@@ -227,7 +192,7 @@ Minimal metadata example:
 
 ## 10. Research cautions
 
-A formula that passes validation is only syntactically and operationally valid. It is not necessarily economically meaningful. After validation, the formula still needs:
+A formula can pass validation and still fail on missing fields or incompatible data types. Before drawing economic conclusions, check the following areas.
 
 - sample-out testing;
 - robustness across horizons;
