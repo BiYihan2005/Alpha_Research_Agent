@@ -25,6 +25,7 @@ from alpha_agent.dsl.parser import canonical_formula
 from alpha_agent.dsl.validator import FormulaError, validate_formula
 from alpha_agent.evaluation.protocol import ENGINE_VERSION, ComputeError, EvalSpec, compute_factor, evaluate, label_matrix
 from alpha_agent.llm.base import LLMClient, LLMOutputError
+from alpha_agent.llm.chat_client import PROVIDERS, ChatClient
 from alpha_agent.llm.mock_client import MockLLMClient
 from alpha_agent.memory.store import ExperimentStore, now
 from alpha_agent.research.diagnose import conclude, reason, stages, suggest
@@ -74,7 +75,7 @@ class ResearchService:
         self.datasets: dict[str, Dataset] = {}
         self.active: dict[str, dict] = {}
 
-    METHODS = ("status", "dataset", "upload", "bars", "selection", "plan", "validate", "start", "step", "history", "get", "report", "window", "next")
+    METHODS = ("status", "connect_model", "disconnect_model", "dataset", "upload", "bars", "selection", "plan", "validate", "start", "step", "history", "get", "report", "window", "next")
 
     def call(self, method: str, params: dict | None = None) -> dict:
         """Dispatch one request. Expected problems come back as ``{"error": ...}``."""
@@ -106,11 +107,24 @@ class ResearchService:
         return {
             "engine": ENGINE_VERSION, "runtime": self.runtime, "sources": [{"id": "rules", "label": "规则模板", "about": "不使用模型。按关键词识别量、价、波动，套用固定模板。"},
                         {"id": "mock", "label": MockLLMClient.label, "about": "手写的固定回复，用来演示模型接入后的流程，包括一条故意写错的公式。不读取你的问题。"}]
-            + ([{"id": "llm", "label": self.llm.label, "about": "由模型提出假设和公式，仍由同一套代码校验和评估。"}] if self.llm else []), "examples": EXAMPLES,
+            + ([{"id": "llm", "label": self.llm.label, "about": "由模型提出假设和公式，仍由同一套代码校验和评估。"}] if self.llm else []),
+            "providers": [{"id": k, "label": p["label"], "model": p["model"]} for k, p in PROVIDERS.items()], "examples": EXAMPLES,
             "datasets": extra + [{"id": k, **{f: v for f, v in info.items() if f != "file"}} for k, info in BUILT_IN.items()],
             "operators": [{"signature": s.signature, "about": s.description, "category": s.category} for s in list_operators(implemented=True)],
             "spec": EvalSpec().to_dict(),
         }
+
+    def connect_model(self, params: dict) -> dict:
+        """Use the caller's own key. It stays in memory and is never part of a record."""
+        provider = PROVIDERS.get(str(params.get("provider")))
+        if provider is None:
+            raise RequestError("不支持这个模型服务商。")
+        self.llm = ChatClient(text(params, "api_key", 400), text(params, "model", 100), provider["base_url"])
+        return self.status({})
+
+    def disconnect_model(self, _params: dict) -> dict:
+        self.llm = None
+        return self.status({})
 
     def dataset(self, params: dict) -> dict:
         data = self.load(params.get("dataset"))
@@ -190,7 +204,7 @@ class ResearchService:
         elif mode in ("mock", "llm"):
             llm = self.llm if mode == "llm" else MockLLMClient()
             if llm is None:
-                raise RequestError("当前没有连接模型，请改用规则模板。")
+                raise RequestError("还没有连接模型。请先填写你自己的 API Key，或改用规则模板。")
             plan = LLMPlanner(llm).plan(question, answers, fields=data.summary()["fields"], related=self.store.recent(data.fingerprint), hint=params.get("source_hint"))
             if mode == "mock":
                 plan["notes"].append("这是手写的固定输入，不读取你的问题，始终检验“价涨量缩”这一组公式。")

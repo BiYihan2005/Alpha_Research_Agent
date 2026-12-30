@@ -39,7 +39,7 @@ flowchart TB
 
 **实验记忆参与决策。** 它不只是日志，三处判断依赖它：相同实验直接复用；尝试次数决定显著性门槛；通过过的公式会重新计算，用来检查冗余。失败记录会在制定新方案时显示，也会提供给模型。
 
-**在线版不用服务器。** 托管平台只能运行 JavaScript Worker，不能运行 Python。用 JavaScript 重写一遍引擎，迟早会和 Python 版不一致，旧版 Alpha Lens 就是这样。所以改为把同一个 Python 包交给浏览器执行。
+**在线版不用服务器。** GitHub Pages 只能托管静态文件，不能运行 Python。用 JavaScript 重写一遍引擎，迟早会和 Python 版不一致，旧版 Alpha Lens 就是这样。所以改为把同一个 Python 包交给浏览器执行。
 
 **没有前端框架和构建链。** 页面是几个原生 JavaScript 模块，服务端只用标准库。运行时依赖只有 numpy 和 pandas。
 

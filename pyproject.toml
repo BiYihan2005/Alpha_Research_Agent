@@ -11,7 +11,6 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.26", "pandas>=2.2"]
 
 [project.optional-dependencies]
-llm = ["openai>=1.40", "python-dotenv"]
 yfinance = ["yfinance"]
 dev = ["pytest"]
 

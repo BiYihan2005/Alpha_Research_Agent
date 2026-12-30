@@ -9,7 +9,7 @@ python scripts/serve.py --port 8765 --db alpha_agent.db
 
 服务只监听 `127.0.0.1`，会拒绝其他来源的请求。它没有登录功能，不要改成对外开放。
 
-接入真实模型：安装 `.[llm]`，把 `.env.example` 复制为 `.env` 并填写 `DEEPSEEK_API_KEY`。密钥只在本机后端读取，不会发送到网页。
+接入真实模型：在页面里填写自己的 Key，或者把 `.env.example` 复制为 `.env` 后填写。部署的站点不包含任何 Key，也没有代理接口，访客只能使用自己的 Key。
 
 ## 静态站点
 
@@ -32,21 +32,19 @@ python scripts/build_site.py --pyodide-dir /path/to/pyodide
 
 ```text
 script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net
-connect-src 'self' https://cdn.jsdelivr.net
+connect-src 'self' https://cdn.jsdelivr.net https://api.deepseek.com https://api.moonshot.cn https://dashscope.aliyuncs.com https://api.openai.com https://openrouter.ai
 worker-src 'self'
 ```
 
-使用 `--pyodide-dir` 时可以去掉两处 jsDelivr。缺少这些权限时，引擎无法启动，页面会说明原因并只显示预计算示例。
+使用 `--pyodide-dir` 时可以去掉两处 jsDelivr。后五个地址只在访客接入自己的模型时用到。缺少这些权限时，引擎无法启动，页面会说明原因并只显示预计算示例。
 
-## 更新 GPT Sites
+## GitHub Pages
 
-GPT Sites 只能通过 ChatGPT 或 Codex 发布，服务端是 Cloudflare Worker，不能运行 Python。
+在线演示由 [`pages.yml`](../.github/workflows/pages.yml) 发布：每次更新 `main` 时先跑测试，再构建并发布 `dist/`。
 
-1. 运行 `python scripts/build_site.py`。
-2. 在 Codex 中打开站点项目，把 `dist/` 的内容设为静态资源。
-3. 按上面的响应头更新站点的安全策略。
-4. 保留原有 Worker、D1 数据和试用额度，不要删除。
-5. 发布后打开首页，确认能看到标为“预计算示例”的结果；再点“生成研究方案”，确认右上角显示“计算位置：你的浏览器”。
+首次使用需要在仓库里手动打开一次：**Settings → Pages → Source → GitHub Actions**。之后地址是 <https://biyihan2005.github.io/Alpha_Research_Agent/>。
+
+发布后请确认两件事：首页能看到标为“预计算示例”的结果；点“生成研究方案”后，右上角显示“计算位置：你的浏览器”。
 
 ## 发布到飞书（可选）
 

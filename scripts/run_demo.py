@@ -4,7 +4,7 @@
     python scripts/run_demo.py                       # built-in example, offline
     python scripts/run_demo.py --rounds 3            # follow the suggested next steps
     python scripts/run_demo.py --mock-llm            # fixed replies in place of a model
-    python scripts/run_demo.py --llm --dataset us8   # real model, needs DEEPSEEK_API_KEY
+    python scripts/run_demo.py --llm --dataset us8   # real model, with your own LLM_API_KEY
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 
 from alpha_agent.data.quality import DataQualityError
 from alpha_agent.datasets.library import BUILT_IN, make_dataset
+from alpha_agent.llm.base import LLMOutputError
 from alpha_agent.memory.store import ExperimentStore
 from alpha_agent.research.diagnose import STATUS
 from alpha_agent.service import EXAMPLES, ResearchService
@@ -33,7 +34,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--goal", "--question", default=EXAMPLES[0]["question"], help="research question, in Chinese")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--mock-llm", action="store_true", help="fixed hand-written replies, no network")
-    source.add_argument("--llm", action="store_true", help="real model through DEEPSEEK_API_KEY")
+    source.add_argument("--llm", action="store_true", help="real model through your own LLM_API_KEY")
     source.add_argument("--formula", help="test one formula of your own")
     parser.add_argument("--dataset", choices=list(BUILT_IN), default="stall")
     parser.add_argument("--input-csv", help="your own daily prices: date,asset,open,high,low,close,volume")
@@ -54,10 +55,9 @@ def parse_args() -> argparse.Namespace:
 def build_service(args: argparse.Namespace) -> ResearchService:
     llm = None
     if args.llm:
-        from alpha_agent.llm.deepseek_client import DeepSeekClient, load_env
+        from alpha_agent.llm.chat_client import from_environment
 
-        load_env()
-        llm = DeepSeekClient()
+        llm = from_environment()
     return ResearchService(ExperimentStore(args.db), llm, runtime="命令行")
 
 
@@ -110,7 +110,7 @@ def main() -> int:
     try:
         service = build_service(args)
         dataset = choose_dataset(service, args)
-    except (DataQualityError, RuntimeError) as exc:
+    except (DataQualityError, LLMOutputError, RuntimeError) as exc:
         raise SystemExit(f"未执行：{exc}") from exc
     hint = None
     if args.site_source:

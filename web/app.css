@@ -45,7 +45,7 @@ footer a { margin-left: 8px; }
 .note { color: var(--faint); font-size: 13px; }
 
 textarea, input, select, button { font: inherit; color: inherit; }
-textarea, input[type=text], input[type=date], select { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; }
+textarea, input[type=text], input[type=password], input[type=date], select { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; }
 textarea { resize: vertical; font-size: 17px; line-height: 1.55; }
 textarea.mono { font-size: 14px; }
 button { cursor: pointer; border-radius: 7px; border: 1px solid var(--line); background: var(--card); padding: 8px 14px; min-height: 40px; }
@@ -148,7 +148,9 @@ figcaption small { display: block; font-weight: 400; font-size: 13px; color: var
 .facts { background: var(--info-bg); border-radius: 7px; padding: 12px 16px; margin-top: 12px; font-size: 14px; }
 .facts ul { padding-left: 18px; }
 .picker-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 8px; }
+
 .picker-row label { font-size: 13px; color: var(--soft); display: grid; gap: 3px; flex: 0 1 160px; }
+.model-row label:nth-child(n+2) { flex: 1 1 200px; }
 
 .next { display: grid; gap: 0; list-style: none; padding: 0; }
 .next li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: center; padding: 12px 0; border-top: 1px solid var(--rule); }

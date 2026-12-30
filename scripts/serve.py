@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from alpha_agent.llm.base import LLMOutputError
+from alpha_agent.llm.chat_client import from_environment
 from alpha_agent.memory.store import ExperimentStore
 from alpha_agent.service import ResearchService
 
@@ -95,15 +97,12 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", default="alpha_agent.db")
     args = parser.parse_args()
-    from alpha_agent.llm.deepseek_client import DeepSeekClient, load_env
-
-    load_env()
     try:
-        llm = DeepSeekClient()
-        print(f"候选来源：{llm.label}、规则模板、固定模拟输入")
-    except RuntimeError as exc:
+        llm = from_environment()
+        print(f"已从本机环境连接{llm.label}")
+    except LLMOutputError:
         llm = None
-        print(f"候选来源：规则模板、固定模拟输入。{exc}")
+        print("没有连接模型。可以在页面里填写自己的 API Key，也可以直接使用规则模板。")
     server = make_server(ResearchService(ExperimentStore(args.db), llm), args.port)
     print(f"打开 http://127.0.0.1:{args.port}　按 Ctrl+C 结束")
     try:

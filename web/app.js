@@ -64,6 +64,7 @@ function setupAsk() {
   describeChoice();
   $("ask-form").onsubmit = (event) => { event.preventDefault(); submitQuestion(event.submitter || event.target.querySelector(".primary")); };
   setupVoice();
+  drawModel();
   $("from-chart").ontoggle = () => { if ($("from-chart").open) drawPicker(); };
   $("csv").onchange = importCsv;
 }
@@ -73,6 +74,36 @@ function describeChoice() {
   const source = state.status.sources.find((s) => s.id === $("source").value);
   $("ask-note").textContent = `${data.about}${data.caution} 候选来源：${source.about}`;
   if ($("from-chart").open) drawPicker();
+}
+
+// The key goes to the engine's memory and nowhere else. The field is cleared as soon as it is read.
+function drawModel() {
+  const box = $("model-box"), linked = state.status.sources.find((s) => s.id === "llm");
+  const update = (reply) => {
+    if (reply.error) return complain(reply.error);
+    complain("");
+    state.status = reply;
+    const dataset = $("dataset").value;
+    setupAsk();
+    if ([...$("dataset").options].some((o) => o.value === dataset)) $("dataset").value = dataset;
+    if (reply.sources.some((s) => s.id === "llm")) $("source").value = "llm";
+    describeChoice();
+  };
+  if (linked) {
+    return box.replaceChildren(el("p", {}, `已连接${linked.label}。`), el("p", { class: "note" }, "Key 只在内存里，刷新页面或关闭本机服务后需要重新填写。"),
+      el("button", { type: "button", onclick: async () => update(await call("disconnect_model")) }, "断开并清除 Key"));
+  }
+  const provider = el("select", { onchange: () => { model.value = state.status.providers.find((p) => p.id === provider.value).model; } }, state.status.providers.map((p) => el("option", { value: p.id }, p.label)));
+  const model = el("input", { type: "text", value: state.status.providers[0].model, placeholder: "服务商文档中的模型名称", autocomplete: "off", spellcheck: "false" });
+  const key = el("input", { type: "password", autocomplete: "off", placeholder: "只发给所选服务商" });
+  const go = el("button", { type: "button", onclick: () => busy(go, "连接中…", async () => {
+    const api_key = key.value.trim();
+    if (!api_key || !model.value.trim()) return complain("请填写模型名称和你自己的 API Key。");
+    key.value = "";
+    update(await call("connect_model", { provider: provider.value, model: model.value.trim(), api_key }));
+  }) }, "连接");
+  box.replaceChildren(el("p", { class: "note" }, "本站不提供公用 Key。费用由你的账户承担；问题、假设、公式和失败原因会发给所选服务商，行情数据不会。"),
+    el("div", { class: "picker-row model-row" }, el("label", {}, "服务商", provider), el("label", {}, "模型", model), el("label", {}, "API Key", key), go));
 }
 
 function setupVoice() {
@@ -256,7 +287,7 @@ function drawRun() {
       table(["公式", "合法", "可计算、无泄漏", "样本内", "样本外", "结果与原因"], rows, { class: "gates" })),
     pick?.in_sample ? drawDetail(run, pick) : pick?.status === "illegal" || pick?.status === "compute_failed"
       ? el("div", { class: "block" }, el("h3", {}, pick.title), el("p", { class: "mono" }, pick.formula), el("p", { class: "bad" }, pick.reason)) : null,
-    done && run.suggestions.length ? el("div", { class: "block" }, el("h3", {}, "下一步可以试什么"), el("ul", { class: "next" }, run.suggestions.map(drawSuggestion))) : null,
+    done && run.suggestions.length ? el("div", { class: "block" }, el("h3", {}, "下一步可以试什么"), el("ul", { class: "next" }, run.suggestions.map(drawSuggestion)), askModel(run)) : null,
     done ? el("div", { class: "actions" },
       el("button", { onclick: () => showReport(run.run_id) }, "查看并导出报告"),
       el("button", { onclick: () => reuse(run) }, "修改后重新检验")) : null,
@@ -314,6 +345,17 @@ function drawProvenance(run) {
     table(["数据检查", "结果", "说明"], run.dataset.checks.map((c) => el("tr", {}, el("td", {}, c.label), el("td", {}, tag(...marks[c.status])), el("td", {}, c.detail)))),
     el("dl", { class: "pairs" }, ...[["实验编号", run.run_id], ["时间（UTC）", run.created_at.slice(0, 16).replace("T", " ")], ["数据指纹", run.dataset.fingerprint], ["引擎版本", run.engine], ["计算位置", run.runtime],
       ["上一轮", run.parent_run_id], ["来源", run.dataset.source]].filter(([, v]) => v).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+}
+
+function askModel(run) {
+  if (run.stored || !state.status.sources.some((s) => s.id === "llm")) return null;
+  const button = el("button", { onclick: () => busy(button, "模型正在看失败原因…", async () => {
+    const reply = await call("next", { run_id: run.run_id, ask_model: true });
+    if (reply.error) return complain(reply.error);
+    state.run = { ...run, suggestions: reply.suggestions };
+    drawRun();
+  }) }, "让模型再提几条建议");
+  return button;
 }
 
 function drawSuggestion(s) {

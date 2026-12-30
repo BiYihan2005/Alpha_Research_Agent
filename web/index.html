@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self'; connect-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self'; connect-src 'self' https://cdn.jsdelivr.net https://api.deepseek.com https://api.moonshot.cn https://dashscope.aliyuncs.com https://api.openai.com https://openrouter.ai; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <title>Alpha Lens · 量化假设检验工作台</title>
 <meta name="description" content="把一个市场想法写成公式，用固定规则检验，并记录它为什么通过或没通过。">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -35,6 +35,7 @@
         <p id="ask-note" class="note"></p>
       </form>
       <details id="from-chart"><summary>从行情图里圈一段来提问</summary><div id="chart-picker"></div></details>
+      <details id="own-model"><summary>连接自己的模型（可选）</summary><div id="model-box"></div></details>
       <details id="own-data"><summary>使用自己的 CSV</summary>
         <p class="note">需要 date、asset、open、high、low、close、volume 七列。文件只在这台设备上读取，不会上传。</p>
         <label class="file">选择文件<input type="file" id="csv" accept=".csv,text/csv"></label>

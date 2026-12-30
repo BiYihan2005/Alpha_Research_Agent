@@ -4,7 +4,7 @@
 
 > *Alpha Lens turns a market idea into a formula, tests it under rules fixed in advance, and keeps a record of why it passed or failed. The language model may propose; only deterministic Python code decides. The interface and docs are in Chinese.*
 
-[在线演示](https://alpha-lens-lab.xiaobijiang.chatgpt.site) · [检验方法](docs/method.md) · [架构](docs/architecture.md) · [对旧版本的审计](docs/audit.md) · [部署](docs/deploy.md)
+[在线演示](https://biyihan2005.github.io/Alpha_Research_Agent/) · [检验方法](docs/method.md) · [架构](docs/architecture.md) · [对旧版本的审计](docs/audit.md) · [部署](docs/deploy.md)
 
 ![工作台：每个公式停在哪一步、关键数字和逐项检查](docs/images/workbench.png)
 
@@ -58,7 +58,7 @@ python scripts/run_demo.py --ticker AAPL MSFT NVDA --goal "跌多了会反弹吗
 # 用固定回复代替模型，走完接入模型后的全部流程
 python scripts/run_demo.py --mock-llm
 
-# 真实模型，需要 pip install -e ".[llm]" 并在 .env 中设置 DEEPSEEK_API_KEY
+# 真实模型。把 .env.example 复制为 .env，填写你自己的 Key
 python scripts/run_demo.py --llm
 ```
 
@@ -105,10 +105,18 @@ A、B、C 是有标准答案的考题，规律是人为植入的。A 通过说�
 |---|---|---|
 | 引擎 | 同一份 Python 代码，由 Pyodide 在你的浏览器里运行 | 本机 Python |
 | 实验记录 | 只存在这个浏览器里 | 本机 SQLite 文件 |
-| 接入真实模型 | 不支持 | 支持 |
+| 接入真实模型 | 填写自己的 Key，由浏览器直接发给服务商 | 在页面填写，或写入本机 `.env` |
 | 打开时看到的结果 | 预计算示例，页面上有标注 | 你自己的记录 |
 
 网页不含任何因子计算代码。两边的结果做过逐项比对，见[架构说明](docs/architecture.md#两边的数字为什么一致)。
+
+## 接入自己的模型
+
+不接模型也能完整使用。要让模型提出假设和公式，请在页面的“连接自己的模型”中填写**你自己的** API Key，可选 DeepSeek、Kimi、通义千问、OpenAI 或 OpenRouter。
+
+- 项目不提供公用 Key，费用由 Key 的所有者承担。
+- Key 只在内存里，不写入实验记录、报告或浏览器存储。刷新在线页面或关闭本机服务后需要重新填写。
+- 发给模型的是问题、假设、公式和失败原因，不包含行情数据。
 
 ## 测试
 
@@ -116,7 +124,7 @@ A、B、C 是有标准答案的考题，规律是人为植入的。A 通过说�
 pytest -q
 ```
 
-目前 112 项全部通过，已在 pandas 2.2 和 3.1 上运行。覆盖非法公式、时间对齐、缺失数据、手算指标、质量门拒绝、实验记忆，以及命令行、HTTP 和引擎的结果一致性。
+目前 129 项全部通过，已在 pandas 2.2 和 3.1 上运行。覆盖非法公式、时间对齐、缺失数据、手算指标、质量门拒绝、实验记忆，以及命令行、HTTP 和引擎的结果一致性，以及用户的 Key 不会泄漏。
 
 ## 局限
 
