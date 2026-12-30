@@ -1,1 +1,1 @@
-"""Safe formula DSL."""
+"""Restricted formula language: grammar, checks, interpreter."""

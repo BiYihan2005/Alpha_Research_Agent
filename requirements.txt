@@ -1,7 +1,0 @@
-numpy
-openai
-pandas
-python-dotenv
-pyyaml
-scipy
-pytest

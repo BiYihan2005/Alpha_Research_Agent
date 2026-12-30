@@ -1,0 +1,124 @@
+{
+  "engine": "0.2.0",
+  "seeds": [
+    2000,
+    2099
+  ],
+  "formula": "rank(volume / ts_mean(volume, 20)) * (1 - rank(close / ts_delay(close, 5)))",
+  "spec": {
+    "horizon": 5,
+    "groups": 5,
+    "in_sample": 0.6,
+    "alpha": 0.05,
+    "min_rank_ic": 0.02,
+    "min_coverage": 0.8,
+    "min_assets": 20,
+    "min_days_in": 60,
+    "min_days_out": 40,
+    "max_correlation": 0.7,
+    "max_complexity": 14
+  },
+  "single": {
+    "stall": {
+      "v0.2": {
+        "hits": 84,
+        "n": 100,
+        "ci95": [
+          0.756,
+          0.899
+        ]
+      },
+      "v0.1": {
+        "hits": 100,
+        "n": 100,
+        "ci95": [
+          0.963,
+          1.0
+        ]
+      },
+      "mean_in_sample_rank_ic": -0.0586
+    },
+    "null": {
+      "v0.2": {
+        "hits": 0,
+        "n": 100,
+        "ci95": [
+          0.0,
+          0.037
+        ]
+      },
+      "v0.1": {
+        "hits": 27,
+        "n": 100,
+        "ci95": [
+          0.193,
+          0.364
+        ]
+      },
+      "mean_in_sample_rank_ic": 0.0002
+    },
+    "break": {
+      "v0.2": {
+        "hits": 7,
+        "n": 100,
+        "ci95": [
+          0.034,
+          0.137
+        ]
+      },
+      "v0.1": {
+        "hits": 95,
+        "n": 100,
+        "ci95": [
+          0.888,
+          0.978
+        ]
+      },
+      "mean_in_sample_rank_ic": -0.0548
+    }
+  },
+  "stopped_by": {
+    "stall": {
+      "increment": 13,
+      "out_sample": 1,
+      "strength": 1,
+      "significance": 1
+    },
+    "null": {
+      "strength": 50,
+      "direction": 44,
+      "increment": 6
+    },
+    "break": {
+      "out_sample": 74,
+      "increment": 17,
+      "strength": 2
+    }
+  },
+  "ten_formulas_no_effect": {
+    "v0.2": {
+      "hits": 1,
+      "n": 100,
+      "ci95": [
+        0.002,
+        0.054
+      ]
+    },
+    "v0.1": {
+      "hits": 83,
+      "n": 100,
+      "ci95": [
+        0.745,
+        0.891
+      ]
+    },
+    "in_sample_p_only": {
+      "hits": 48,
+      "n": 100,
+      "ci95": [
+        0.385,
+        0.577
+      ]
+    }
+  }
+}

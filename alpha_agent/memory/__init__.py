@@ -1,1 +1,1 @@
-"""Factor memory store."""
+"""Experiment memory."""

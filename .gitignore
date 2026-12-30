@@ -5,25 +5,25 @@
 .venv/
 venv/
 
-# Python cache
+# Python
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
 
-# Local databases and generated outputs
+# Local records and generated output
 *.db
 *.sqlite
-outputs/
-reports/latest_report.md
-reports/*.html
+/dist/
+/reports/*
+!/reports/README.md
 
 # Private data
 /data/
 
-# OS files
+# OS and editors
 .DS_Store
 __MACOSX/
-
-# IDE files
 .vscode/
 .idea/
+.claude/
