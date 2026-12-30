@@ -1,22 +1,23 @@
-.PHONY: install test demo demo-idea feishu clean
+.PHONY: install test demo serve site calibrate clean
 
 install:
-	python -m pip install --upgrade pip
-	pip install -e ".[dev]"
+	python -m pip install -e ".[dev]"
 
 test:
 	pytest -q
 
 demo:
-	python scripts/run_demo.py --config configs/demo.yaml --mock-llm
+	python scripts/run_demo.py --rounds 3
 
-demo-idea:
-	python scripts/run_demo.py --config configs/demo.yaml --mock-llm --idea "我觉得放量滞涨可能代表资金出货" --site-source QuantPedia
+serve:
+	python scripts/serve.py
 
-feishu:
-	bash scripts/publish_report_to_feishu.sh reports/latest_report.md "Alpha Agent Research Report"
+site:
+	python scripts/build_site.py
+
+calibrate:
+	python scripts/calibrate.py
 
 clean:
-	rm -rf .pytest_cache outputs alpha_agent.db reports/latest_report.md
+	rm -rf .pytest_cache dist reports/latest_report.md
 	find . -type d -name "__pycache__" -prune -exec rm -rf {} +
-	find . -type f -name "*.pyc" -delete

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self'; connect-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Alpha Lens · 量化假设检验工作台</title>
+<meta name="description" content="把一个市场想法写成公式，用固定规则检验，并记录它为什么通过或没通过。">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#ask">跳到主要内容</a>
+<header class="top">
+  <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><div><strong>Alpha Lens</strong><span>量化假设检验工作台</span></div></div>
+  <div id="runtime" class="runtime" role="status"></div>
+</header>
+<div class="shell">
+  <main>
+    <section id="ask" class="panel" aria-labelledby="ask-title">
+      <h1 id="ask-title">先说清楚，再去检验</h1>
+      <p class="lede">写下一个市场想法。系统把它变成公式，用固定规则检验，并告诉你它停在哪一步、为什么。</p>
+      <form id="ask-form">
+        <label for="question" class="sr">研究问题</label>
+        <textarea id="question" rows="2" maxlength="300" placeholder="例如：放量但涨不动的股票，未来 5 日会跑输吗？"></textarea>
+        <div id="examples" class="chips" aria-label="示例问题"></div>
+        <div class="ask-row">
+          <label>数据<select id="dataset"></select></label>
+          <label>候选来源<select id="source"></select></label>
+          <div class="ask-actions">
+            <button type="button" id="voice" class="quiet" hidden>语音输入</button>
+            <button type="submit" class="primary">生成研究方案</button>
+          </div>
+        </div>
+        <p id="ask-note" class="note"></p>
+      </form>
+      <details id="from-chart"><summary>从行情图里圈一段来提问</summary><div id="chart-picker"></div></details>
+      <details id="own-data"><summary>使用自己的 CSV</summary>
+        <p class="note">需要 date、asset、open、high、low、close、volume 七列。文件只在这台设备上读取，不会上传。</p>
+        <label class="file">选择文件<input type="file" id="csv" accept=".csv,text/csv"></label>
+      </details>
+      <div id="ask-error" class="alert" role="alert" hidden></div>
+    </section>
+    <section id="plan" class="panel" aria-labelledby="plan-title" hidden></section>
+    <section id="result" class="panel" aria-labelledby="result-title" hidden></section>
+  </main>
+  <aside aria-labelledby="history-title">
+    <div class="aside-head"><h2 id="history-title">实验记录</h2><button id="compare" class="quiet" disabled>对比所选</button></div>
+    <p class="note">失败的实验也会保留。勾选两条可以对比。</p>
+    <ol id="history"></ol>
+  </aside>
+</div>
+<footer>仅用于研究流程与历史对照，不构成投资建议。不连接券商，也不提供实时行情。<a href="https://github.com/BiYihan2005/Alpha_Research_Agent" rel="noopener">代码与方法说明</a></footer>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
