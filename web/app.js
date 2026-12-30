@@ -55,16 +55,21 @@ function openDialog(title, ...content) {
 function setupAsk() {
   const { examples, datasets, sources } = state.status;
   $("examples").replaceChildren(...examples.map((e) => el("button", {
-    type: "button", onclick: () => { $("question").value = e.question; $("dataset").value = e.dataset; describeChoice(); },
+    type: "button", onclick: () => { $("question").value = e.question; },
   }, e.question)));
-  $("dataset").replaceChildren(...datasets.map((d) => el("option", { value: d.id }, d.name)));
+  const real = datasets.filter((d) => d.kind !== "synthetic"), made = datasets.filter((d) => d.kind === "synthetic");
+  const option = (d) => el("option", { value: d.id }, d.name);
+  // Real prices come first. The free source can be fetched on demand, without opening a window.
+  $("dataset").replaceChildren(
+    el("optgroup", { label: "真实行情" }, real.filter((d) => d.kind !== "public").map(option), datasets.some((d) => d.id === "api-binance") ? null : el("option", { value: "api-binance" }, "真实行情：30 个加密货币（免 Key，自动获取）"), real.filter((d) => d.kind === "public").map(option)),
+    el("optgroup", { label: "自测用的合成市场（有标准答案）" }, made.map(option)));
   $("source").replaceChildren(...sources.map((s) => el("option", { value: s.id }, s.label)));
   $("dataset").onchange = $("source").onchange = describeChoice;
   if (!$("question").value) $("question").value = examples[0].question;
   describeChoice();
   $("ask-form").onsubmit = (event) => { event.preventDefault(); submitQuestion(event.submitter || event.target.querySelector(".primary")); };
   setupVoice();
-  drawModel();
+  drawConnections();
   $("from-chart").ontoggle = () => { if ($("from-chart").open) drawPicker(); };
   $("csv").onchange = importCsv;
 }
@@ -72,38 +77,172 @@ function setupAsk() {
 function describeChoice() {
   const data = state.status.datasets.find((d) => d.id === $("dataset").value);
   const source = state.status.sources.find((s) => s.id === $("source").value);
-  $("ask-note").textContent = `${data.about}${data.caution} 候选来源：${source.about}`;
+  $("ask-note").textContent = `${data ? `${data.about}${data.caution}` : "开始时从 Binance 公开行情获取最近 1000 天的日线，约需 1 分钟。"} 候选来源：${source.about}`;
   if ($("from-chart").open) drawPicker();
 }
 
-// The key goes to the engine's memory and nowhere else. The field is cleared as soon as it is read.
-function drawModel() {
-  const box = $("model-box"), linked = state.status.sources.find((s) => s.id === "llm");
-  const update = (reply) => {
-    if (reply.error) return complain(reply.error);
-    complain("");
-    state.status = reply;
-    const dataset = $("dataset").value;
-    setupAsk();
-    if ([...$("dataset").options].some((o) => o.value === dataset)) $("dataset").value = dataset;
-    if (reply.sources.some((s) => s.id === "llm")) $("source").value = "llm";
-    describeChoice();
+// ---------- connections: the user's own keys ----------
+// A key goes to the engine's memory and to the chosen service, nowhere else. Fields are cleared once read.
+const outside = (href, text) => el("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
+const failure = () => el("p", { class: "alert", role: "alert", hidden: true });
+const show = (box, message) => { box.textContent = message || ""; box.hidden = !message; };
+
+function drawConnections() {
+  const model = state.status.sources.find((s) => s.id === "llm");
+  const loaded = state.status.datasets.filter((d) => d.kind === "api");
+  const card = (title, on, text, label, open) => el("div", { class: "connection" },
+    el("div", {}, el("h2", {}, title, on ? tag("ok", "已连接") : tag("none", "未连接")), el("p", {}, text)), el("button", { type: "button", onclick: open }, label));
+  $("connections").replaceChildren(
+    card("行情接口", loaded.length, loaded.length ? loaded.map((d) => `${d.name.replace("真实行情：", "")}，${d.start} 至 ${d.end}`).join("；")
+      : "用你自己的 Key 取真实行情：美股、A 股、加密货币。Binance 不需要 Key。", loaded.length ? "更换或重新获取" : "填写行情接口", marketDialog),
+    card("模型接口", model, model ? `${model.label}。由它提出假设和公式。` : "用你自己的 Key 接入 DeepSeek、Kimi、通义千问、OpenAI 等。不接也能用规则模板。", model ? "更换或断开" : "填写模型接口", modelDialog));
+}
+
+async function refresh(prefer = {}) {
+  const status = await call("status");
+  if (status.error) return complain(status.error);
+  const keep = { dataset: $("dataset").value, source: $("source").value, ...prefer };
+  state.status = status;
+  setupAsk();
+  for (const [id, value] of Object.entries(keep)) if ([...$(id).options].some((o) => o.value === value)) $(id).value = value;
+  describeChoice();
+}
+
+// Fetch code by code, so progress is real and free plans' limits are respected.
+async function download(request, box) {
+  let stopped = false;
+  // Closing the window, or switching to another service in it, also ends the download.
+  const ended = () => stopped || !box.isConnected || (box.closest("dialog") && !box.closest("dialog").open);
+  const line = el("p"), bar = el("progress", { max: 1, value: 0 });
+  const stop = el("button", { type: "button", onclick: () => { stopped = true; stop.disabled = true; } }, "停止");
+  box.replaceChildren(bar, el("div", {}, line, stop));
+  box.hidden = false;
+  try {
+    let reply = await call("market_start", request);
+    while (!reply.error && reply.status === "running" && !ended()) {
+      bar.max = reply.total;
+      bar.value = reply.done;
+      const missed = reply.failed.length ? `，${reply.failed.length} 个没有取到` : "";
+      for (let left = reply.wait; left > 0 && !ended(); left -= 1) {
+        line.textContent = `已完成 ${reply.done} / ${reply.total}${missed}。为遵守接口的次数限制，${left} 秒后继续。`;
+        await new Promise((next) => setTimeout(next, 1000));
+      }
+      line.textContent = `正在获取 ${reply.symbol}，已完成 ${reply.done} / ${reply.total}${missed}。`;
+      if (!ended()) reply = await call("market_step");
+    }
+    if (!reply.error && reply.status !== "done") return { error: "已停止，没有保存这次获取的行情。" };
+    return reply;
+  } finally { box.hidden = true; }
+}
+
+function marketDialog() {
+  const markets = state.status.markets, online = transport.mode !== "server";
+  const body = el("div", { class: "form" });
+  const pick = el("select", { onchange: () => draw(pick.value) }, markets.map((m) => el("option", { value: m.id }, `${m.label} · ${m.market}${m.key ? "" : " · 免 Key"}`)));
+  const draw = (id) => {
+    const m = markets.find((x) => x.id === id);
+    const problem = failure(), progress = el("div", { class: "progress", role: "status", hidden: true });
+    if (online && !m.browser) {
+      return body.replaceChildren(el("p", { class: "hint" }, `${m.label} 不允许网页直接访问，所以在线版用不了。把项目下载到电脑运行，就可以在这里填写 Token。`),
+        el("p", {}, outside("https://github.com/BiYihan2005/Alpha_Research_Agent#三分钟跑起来", "本机运行方法"), "　", outside(m.docs, "接口文档")));
+    }
+    const key = el("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: m.connected ? "已保存在内存中，留空则继续使用" : m.id === "tushare" ? "粘贴你的 Token" : "粘贴你的 API Key" });
+    const symbols = el("textarea", { rows: 4, class: "mono", spellcheck: "false" }, m.symbols.join(" "));
+    const start = el("input", { type: "date", value: m.start, max: m.end }), end = el("input", { type: "date", value: m.end, max: m.end });
+    const go = el("button", { type: "submit", class: "primary" }, "获取行情");
+    const submit = (event) => {
+      event.preventDefault();
+      busy(go, "获取中…", async () => {
+        show(problem, "");
+        const request = { provider: m.id, api_key: key.value.trim(), symbols: symbols.value, start: start.value, end: end.value };
+        key.value = "";
+        const reply = await download(request, progress);
+        if (reply.error) return show(problem, reply.error);
+        await refresh({ dataset: reply.dataset.id });
+        complain("");
+        finished(reply);
+      });
+    };
+    body.replaceChildren(el("p", { class: "note" }, `${m.about}${m.adjusted}。`),
+      el("form", { class: "form", onsubmit: submit },
+        m.key ? el("label", {}, m.id === "tushare" ? "Token" : "API Key", key) : null,
+        m.key ? el("p", { class: "note" }, "Key 只发给这家服务，只留在内存里，刷新后需要重新填写。", outside(m.signup, "申请 Key"), "　", outside(m.docs, "接口文档"))
+          : el("p", { class: "note" }, "部分地区的网络可能连不上。", outside(m.docs, "接口文档")),
+        el("label", {}, `代码（写法如 ${m.example}，用空格或逗号分开，至少 20 个才能得到正式结论）`, symbols),
+        el("div", { class: "picker-row" }, el("label", {}, "开始日期", start), el("label", {}, "结束日期", end)),
+        progress, problem, el("div", { class: "actions" }, go,
+          m.key && m.connected ? el("button", { type: "button", onclick: async () => { await call("market_forget", { provider: m.id }); await refresh(); marketDialog(); } }, "清除 Key") : null)));
   };
-  if (linked) {
-    return box.replaceChildren(el("p", {}, `已连接${linked.label}。`), el("p", { class: "note" }, "Key 只在内存里，刷新页面或关闭本机服务后需要重新填写。"),
-      el("button", { type: "button", onclick: async () => update(await call("disconnect_model")) }, "断开并清除 Key"));
-  }
-  const provider = el("select", { onchange: () => { model.value = state.status.providers.find((p) => p.id === provider.value).model; } }, state.status.providers.map((p) => el("option", { value: p.id }, p.label)));
-  const model = el("input", { type: "text", value: state.status.providers[0].model, placeholder: "服务商文档中的模型名称", autocomplete: "off", spellcheck: "false" });
-  const key = el("input", { type: "password", autocomplete: "off", placeholder: "只发给所选服务商" });
-  const go = el("button", { type: "button", onclick: () => busy(go, "连接中…", async () => {
-    const api_key = key.value.trim();
-    if (!api_key || !model.value.trim()) return complain("请填写模型名称和你自己的 API Key。");
-    key.value = "";
-    update(await call("connect_model", { provider: provider.value, model: model.value.trim(), api_key }));
-  }) }, "连接");
-  box.replaceChildren(el("p", { class: "note" }, "本站不提供公用 Key。费用由你的账户承担；问题、假设、公式和失败原因会发给所选服务商，行情数据不会。"),
-    el("div", { class: "picker-row model-row" }, el("label", {}, "服务商", provider), el("label", {}, "模型", model), el("label", {}, "API Key", key), go));
+  const finished = (reply) => body.replaceChildren(
+    el("p", { class: "statement" }, `已载入 ${reply.dataset.assets} 个${reply.dataset.noun}、${reply.dataset.days} 个交易日的真实行情。`),
+    el("ul", { class: "checks" }, reply.dataset.checks.filter((c) => c.status !== "pass").map((c) => el("li", {}, tag("warn", c.label), " ", c.detail)),
+      reply.failed.map((f) => el("li", {}, tag("warn", f.symbol), " ", f.why))),
+    el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: () => { $("dialog").close(); $("question").focus(); } }, "去提问"),
+      el("button", { type: "button", onclick: () => exportCsv(reply.dataset.id) }, "保存为 CSV，下次直接载入")));
+  openDialog("行情接口", el("div", { class: "form" }, el("label", {}, "服务商", pick)), body);
+  draw(pick.value);
+}
+
+async function exportCsv(dataset) {
+  const reply = await call("export", { dataset });
+  if (!reply.error) save(reply.name, reply.csv, "text/csv");
+}
+
+function save(name, text, type) {
+  const link = el("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function modelDialog() {
+  const providers = state.status.providers, linked = state.status.sources.find((s) => s.id === "llm");
+  const problem = failure(), names = el("datalist", { id: "model-names" });
+  const provider = el("select", { onchange: () => change() }, providers.map((p) => el("option", { value: p.id }, p.label)));
+  const address = el("input", { type: "text", placeholder: "https://…/v1", autocomplete: "off", spellcheck: "false" });
+  const addressRow = el("label", {}, "接口地址（Base URL）", address);
+  const key = el("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: "粘贴你的 API Key" });
+  const model = el("input", { type: "text", list: "model-names", placeholder: "可以点右侧按钮读取", autocomplete: "off", spellcheck: "false" });
+  const help = el("p", { class: "note" });
+  const request = () => ({ provider: provider.value, base_url: address.value.trim(), api_key: key.value.trim(), model: model.value.trim() });
+  const change = () => {
+    const p = providers.find((x) => x.id === provider.value);
+    model.value = p.model;
+    names.replaceChildren();
+    addressRow.hidden = p.id !== "custom";
+    help.replaceChildren("本站不提供公用 Key，费用由你的账户承担。Key 只发给这家服务，只留在内存里，刷新后需要重新填写。", p.keys ? outside(p.keys, "申请 Key") : "");
+    show(problem, "");
+  };
+  const list = el("button", { type: "button", onclick: () => busy(list, "读取中…", async () => {
+    show(problem, "");
+    if (!key.value.trim()) return show(problem, "请先填写 API Key。");
+    const reply = await call("list_models", request());
+    if (reply.error) return show(problem, reply.error);
+    names.replaceChildren(...reply.models.map((name) => el("option", { value: name })));
+    if (!reply.models.includes(model.value)) model.value = "";
+    model.placeholder = `读到 ${reply.models.length} 个，点这里选择`;
+    model.focus();
+  }) }, "读取可用模型");
+  const go = el("button", { type: "submit", class: "primary" }, "测试并连接");
+  const submit = (event) => {
+    event.preventDefault();
+    busy(go, "正在发一条测试消息…", async () => {
+      show(problem, "");
+      if (!key.value.trim() || !model.value.trim()) return show(problem, "请填写 API Key 和模型名称。");
+      const reply = await call("connect_model", request());
+      if (reply.error) return show(problem, reply.error);
+      key.value = "";
+      await refresh({ source: "llm" });
+      complain("");
+      $("dialog").close();
+    });
+  };
+  openDialog("模型接口",
+    linked ? el("div", { class: "facts" }, el("p", {}, `当前已连接${linked.label}。`), el("button", { type: "button", onclick: async () => { await call("disconnect_model"); await refresh(); $("dialog").close(); } }, "断开并清除 Key")) : "",
+    el("form", { class: "form", onsubmit: submit }, el("label", {}, "服务商", provider), addressRow, el("label", {}, "API Key", key), help,
+      el("div", { class: "add" }, el("label", {}, "模型", model, names), list),
+      el("p", { class: "note" }, "发给模型的是问题、假设、公式和失败原因，不包含行情数据。公式仍由固定规则校验，模型不能决定结论。"),
+      problem, el("div", { class: "actions" }, go)));
+  change();
 }
 
 function setupVoice() {
@@ -133,15 +272,15 @@ async function importCsv(event) {
   const reply = await call("upload", { csv: await file.text(), name: file.name.slice(0, 80) });
   event.target.value = "";
   if (reply.error) return complain(reply.error);
-  state.status = await call("status");
-  if (!state.status.datasets.some((d) => d.id === "user")) state.status.datasets.unshift(reply);
-  setupAsk();
-  $("dataset").value = "user";
-  describeChoice();
+  await refresh({ dataset: "user" });
 }
 
 async function drawPicker(asset) {
   const box = $("chart-picker"), dataset = $("dataset").value;
+  if (!state.status.datasets.some((d) => d.id === dataset)) {
+    const fetchNow = el("button", { type: "button", onclick: () => busy(fetchNow, "获取中…", () => ensureDataset(dataset)) }, "先获取行情");
+    return box.replaceChildren(el("p", { class: "note" }, "这份行情还没有获取。"), fetchNow);
+  }
   const info = await call("dataset", { dataset });
   const bars = info.error ? info : await call("bars", { dataset, asset });
   if (bars.error) return box.replaceChildren(el("p", { class: "note" }, bars.error));
@@ -171,15 +310,26 @@ async function drawPicker(asset) {
 const compact = (v) => (v === null || v === undefined ? "—" : v >= 1e8 ? `${(v / 1e8).toFixed(1)}亿` : v >= 1e4 ? `${Math.round(v / 1e4)}万` : String(Math.round(v)));
 
 async function submitQuestion(button) {
-  await busy(button, transport.mode === "snapshot" ? "正在启动引擎…" : "正在理解…", () => requestPlan({
+  await busy(button, "处理中…", () => requestPlan({
     question: $("question").value.trim(), dataset: $("dataset").value, mode: $("source").value, answers: {},
   }));
+}
+
+async function ensureDataset(id) {
+  if (state.status.datasets.some((d) => d.id === id)) return true;
+  if (id !== "api-binance") { complain("这份行情只保存在当时的页面里。请点上方的“行情接口”重新获取。"); return false; }
+  const m = state.status.markets.find((x) => x.id === "binance");
+  const reply = await download({ provider: m.id, symbols: m.symbols.join(" "), start: m.start, end: m.end }, $("ask-progress"));
+  if (reply.error) { complain(`${reply.error} 你也可以在“行情接口”里换一家，或先选内置的 8 只美股。`); return false; }
+  await refresh({ dataset: id });
+  return true;
 }
 
 // ---------- 2. plan ----------
 async function requestPlan(request, { scroll = true } = {}) {
   complain("");
   if (!request.question) return complain("请先写下一个研究问题。");
+  if (!await ensureDataset(request.dataset)) return;
   const plan = await call("plan", request);
   if (plan.error) return complain(plan.error);
   Object.assign(state, { plan, request });
@@ -380,13 +530,8 @@ async function showReport(id) {
   const copy = el("button", { onclick: async () => {
     try { await navigator.clipboard.writeText(reply.markdown); copy.textContent = "已复制"; } catch { copy.textContent = "复制失败，请手动选择"; }
   } }, "复制全文");
-  const save = () => {
-    const link = el("a", { href: URL.createObjectURL(new Blob([reply.markdown], { type: "text/markdown" })), download: `${id}.md` });
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  };
   openDialog("研究报告", el("p", { class: "note" }, "由实验记录直接生成，没有经过模型改写。"), el("pre", { class: "report", tabindex: 0 }, reply.markdown),
-    el("div", { class: "actions" }, el("button", { class: "primary", onclick: save }, "下载 Markdown"), copy));
+    el("div", { class: "actions" }, el("button", { class: "primary", onclick: () => save(`${id}.md`, reply.markdown, "text/markdown") }, "下载 Markdown"), copy));
 }
 
 // ---------- history ----------

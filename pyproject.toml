@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alpha-research-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "Turn a market idea into a formula, test it under fixed rules, and keep a record of why it passed or failed."
 readme = "README.md"
 requires-python = ">=3.10"

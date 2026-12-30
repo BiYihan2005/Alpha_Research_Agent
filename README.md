@@ -4,7 +4,7 @@
 
 > *Alpha Lens turns a market idea into a formula, tests it under rules fixed in advance, and keeps a record of why it passed or failed. The language model may propose; only deterministic Python code decides. The interface and docs are in Chinese.*
 
-[在线演示](https://biyihan2005.github.io/Alpha_Research_Agent/) · [检验方法](docs/method.md) · [架构](docs/architecture.md) · [对旧版本的审计](docs/audit.md) · [部署](docs/deploy.md)
+[在线演示](https://biyihan2005.github.io/Alpha_Research_Agent/) · [检验方法](docs/method.md) · [行情接口](docs/data-sources.md) · [架构](docs/architecture.md) · [对旧版本的审计](docs/audit.md) · [部署](docs/deploy.md)
 
 ![工作台：每个公式停在哪一步、关键数字和逐项检查](docs/images/workbench.png)
 
@@ -82,7 +82,19 @@ flowchart LR
 
 模型只参与“假设与公式”和“下一轮建议”。校验、计算、评估、结论和报告都由代码完成，模型说什么都不能改变判定。
 
-## 内置示例
+## 真实行情示例
+
+30 个加密货币，2024-04-04 至 2026-12-29 的日线，取自 Binance 公开行情。打开网站就能看到完整记录，也可以现场重新获取和计算。
+
+| 问题 | 样本内 RankIC | 样本外 RankIC | 结论 |
+|---|---|---|---|
+| 放量但涨不动，之后会跑输吗？ | +0.044 | 未打开 | 未通过：方向和假设相反 |
+| 跌多了就会涨回来吗？ | +0.035 | 未打开 | 未通过：p = 0.038，试过 2 个公式后要求 ≤ 0.025 |
+| 波动小的，未来 5 日更赚钱吗？ | +0.078 | +0.095 | 通过 |
+
+“通过”不等于可以赚钱：这 30 个币种是现在挑的，没有包含已经消失的币种，也没有计入交易成本。
+
+## 自测：有标准答案的市场
 
 问题：**短期交易量突然增加而股价上涨乏力时，未来五日收益是否可能反转？**
 
@@ -110,9 +122,17 @@ A、B、C 是有标准答案的考题，规律是人为植入的。A 通过说�
 
 网页不含任何因子计算代码。两边的结果做过逐项比对，见[架构说明](docs/architecture.md#两边的数字为什么一致)。
 
+## 接入自己的行情
+
+点页面上方的“填写行情接口”，选择服务商，粘贴自己的 Key 和股票代码即可。支持 Binance（免 Key）、Twelve Data、Massive（原 Polygon.io）、Financial Modeling Prep 和 Tushare Pro。
+
+- 每家都按官方文档单独实现，复权、单位和日期的差异见[行情接口](docs/data-sources.md)。
+- Tushare 不允许网页直接访问，A 股需要用本机版。
+- 免费版有次数限制，页面会自动排队。取到的数据可以保存为 CSV，下次直接载入。
+
 ## 接入自己的模型
 
-不接模型也能完整使用。要让模型提出假设和公式，请在页面的“连接自己的模型”中填写**你自己的** API Key，可选 DeepSeek、Kimi、通义千问、OpenAI 或 OpenRouter。
+不接模型也能完整使用。要让模型提出假设和公式，请点页面上方的“填写模型接口”，填写**你自己的** API Key。可选 DeepSeek、Kimi、通义千问、OpenAI、OpenRouter，或任何兼容 OpenAI 格式的服务。连接时会发一条很短的测试消息，确认 Key、模型和余额都可用。
 
 - 项目不提供公用 Key，费用由 Key 的所有者承担。
 - Key 只在内存里，不写入实验记录、报告或浏览器存储。刷新在线页面或关闭本机服务后需要重新填写。
@@ -124,15 +144,16 @@ A、B、C 是有标准答案的考题，规律是人为植入的。A 通过说�
 pytest -q
 ```
 
-目前 129 项全部通过，已在 pandas 2.2 和 3.1 上运行。覆盖非法公式、时间对齐、缺失数据、手算指标、质量门拒绝、实验记忆，以及命令行、HTTP 和引擎的结果一致性，以及用户的 Key 不会泄漏。
+目前 221 项全部通过，已在 pandas 2.2 和 3.1 上运行。覆盖非法公式、时间对齐、缺失数据、手算指标、质量门拒绝、实验记忆，各家行情接口的返回格式，命令行、HTTP 和引擎的结果一致性，以及用户的 Key 不会泄漏。
 
 ## 局限
 
-- **没有证明任何因子在真实市场有效。** 内置的真实数据只有 8 只股票，按规则最高只能得到“证据不足”。
+- **没有证明任何因子可以赚钱。** 真实行情示例存在幸存者偏差，也没有计入成本。内置的 8 只美股按规则最高只能得到“证据不足”。
 - 分组涨跌不是策略收益，没有计入成本、滑点、停牌和涨跌停。
 - 样本外只有一段，不是滚动检验。反复查看会让它逐渐失效。
 - 多重检验校正只统计本机记录过的尝试。校准结果只适用于这类模拟市场，不能直接外推到真实市场。
 - 规则模板只懂成交量、涨跌和波动。遇到否定句或看不懂的条件，它会停下来说明，而不是猜。
+- Twelve Data 用官方 demo Key 核对过真实返回。Massive、FMP 和 Tushare 只核对过官方返回样例和无效 Key 的真实报错，没有用有效 Key 取过数据。
 - 真实模型路径只用替身做过测试，没有用付费 API 评估过生成质量。
 - 语音输入由浏览器提供，部分浏览器会把录音发给其厂商处理；不支持时按钮不会出现。
 

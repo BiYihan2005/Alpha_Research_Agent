@@ -32,11 +32,11 @@ python scripts/build_site.py --pyodide-dir /path/to/pyodide
 
 ```text
 script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net
-connect-src 'self' https://cdn.jsdelivr.net https://api.deepseek.com https://api.moonshot.cn https://dashscope.aliyuncs.com https://api.openai.com https://openrouter.ai
+connect-src 'self' https: http://localhost:* http://127.0.0.1:*
 worker-src 'self'
 ```
 
-使用 `--pyodide-dir` 时可以去掉两处 jsDelivr。后五个地址只在访客接入自己的模型时用到。缺少这些权限时，引擎无法启动，页面会说明原因并只显示预计算示例。
+`connect-src` 放开了 https，因为访客可以填写自己的模型地址。脚本来源仍然受限，网页上的文字也不会当作代码执行。如果不需要这个功能，可以改成具体的服务地址。使用 `--pyodide-dir` 时可以去掉 jsDelivr。缺少这些权限时，引擎无法启动，页面会说明原因并只显示预计算示例。
 
 ## GitHub Pages
 

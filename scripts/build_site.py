@@ -26,7 +26,8 @@ from alpha_agent.service import EXAMPLES, ResearchService
 
 CDN = "https://cdn.jsdelivr.net/pyodide/v0.29.3/full/"
 QUESTION = EXAMPLES[0]["question"]
-# Oldest first; the last one is what a visitor sees on arrival.
+REAL = ROOT / "examples" / "real-crypto.json"  # Written by scripts/real_example.py.
+# Self-tests with known answers, oldest first. The real-market examples go on top.
 STORED = [
     {"question": QUESTION, "dataset": "us8"},
     {"question": "价涨量缩的股票，未来 5 日会跑输吗？", "dataset": "stall", "mode": "mock"},
@@ -61,6 +62,10 @@ def make_snapshot() -> dict:
         history.append({**part.call("history")["runs"][0], "run_id": new})
         runs[new] = record
         reports[new] = {"run_id": new, "markdown": part.call("report", {"run_id": old})["markdown"].replace(old, new)}
+    for example in reversed(json.loads(REAL.read_text(encoding="utf-8"))):
+        run_id = example["record"]["run_id"]
+        history.insert(0, example["history"])
+        runs[run_id], reports[run_id] = example["record"], {"run_id": run_id, "markdown": example["markdown"]}
     return {"status": service.call("status"), "history": {"runs": history}, "runs": runs, "reports": reports}
 
 
