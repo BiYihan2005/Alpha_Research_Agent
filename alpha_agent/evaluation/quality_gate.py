@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from math import isfinite
+
 
 def apply_quality_gate(metrics: dict, config: dict | None = None) -> dict:
     """Mark a factor accepted or rejected and explain failures."""
@@ -12,10 +14,12 @@ def apply_quality_gate(metrics: dict, config: dict | None = None) -> dict:
     failures = []
     if metrics.get("valid_ratio", 0) < min_valid:
         failures.append(f"valid_ratio < {min_valid}")
-    if abs(metrics.get("mean_rank_ic_5d") or 0) < 0.01:
-        failures.append("abs(mean_rank_ic_5d) < 0.01")
-    if abs(metrics.get("icir_5d") or 0) < 0.1:
-        failures.append("abs(icir_5d) < 0.1")
+    for key, minimum in (("mean_rank_ic_5d", 0.01), ("icir_5d", 0.1)):
+        value = metrics.get(key)
+        if value is None or not isfinite(value):
+            failures.append(f"{key} is missing or non-finite")
+        elif abs(value) < minimum:
+            failures.append(f"abs({key}) < {minimum}")
     if metrics.get("max_corr_with_existing", 0) > max_corr:
         failures.append(f"max_corr_with_existing > {max_corr}")
     if metrics.get("complexity_score", 999) > max_complexity:
