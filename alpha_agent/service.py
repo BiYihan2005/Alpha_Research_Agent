@@ -8,7 +8,6 @@ implementation of any calculation.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import math
 import re
@@ -17,28 +16,33 @@ from datetime import date, timedelta
 
 import numpy as np
 
-from alpha_agent.data.loader import read_prices
 from alpha_agent.data.quality import DataQualityError
 from alpha_agent.datasets import market
 from alpha_agent.datasets.fields import describe
-from alpha_agent.datasets.library import BUILT_IN, Dataset, load_builtin, make_dataset
+from alpha_agent.datasets.columns import LABELS, TableError, apply, inspect
+from alpha_agent.datasets.library import BUILT_IN, Dataset, attach, load_builtin, make_dataset
 from alpha_agent.dsl.operator_registry import list_operators
 from alpha_agent.dsl.parser import canonical_formula
-from alpha_agent.dsl.validator import FormulaError, validate_formula
-from alpha_agent.evaluation.protocol import ENGINE_VERSION, ComputeError, EvalSpec, compute_factor, evaluate, label_matrix
+from alpha_agent.dsl.validator import FormulaError, parse_formula, validate_formula
+from alpha_agent.evaluation.protocol import ENGINE_VERSION, ComputeError, EvalSpec, evaluate, factor_values, label_matrix
+from alpha_agent.evaluation.regression import NEUTRAL
 from alpha_agent.llm.base import LLMClient, LLMOutputError
 from alpha_agent.llm.chat_client import PROVIDERS, ChatClient, list_models
 from alpha_agent.llm.mock_client import MockLLMClient
 from alpha_agent.memory.store import ExperimentStore, now
+from alpha_agent.research.handbook import OPERATORS, handbook
 from alpha_agent.research.diagnose import conclude, reason, stages, suggest
-from alpha_agent.research.planner import LLMPlanner, PlanError, RulePlanner, manual_plan
+from alpha_agent.research.planner import LLMPlanner, PlanError, RulePlanner, choice, manual_plan
 from alpha_agent.research.report import render_report
 
 EXAMPLES = [
     {"question": "短期交易量突然增加而股价上涨乏力时，未来五日收益是否可能反转？", "dataset": "stall"},
-    {"question": "跌多了就会涨回来吗？", "dataset": "us8"},
-    {"question": "波动小的，未来 5 日更赚钱吗？", "dataset": "us8"},
+    {"question": "跌幅较大的股票，未来 5 日会跑赢其他股票吗？", "dataset": "us8"},
+    {"question": "波动较小的股票，未来 5 日会跑赢其他股票吗？", "dataset": "us8"},
 ]
+
+
+MAX_CSV = 50_000_000
 
 
 class RequestError(ValueError):
@@ -80,6 +84,25 @@ def text(params: dict, key: str, limit: int, required: bool = True) -> str:
     return value.strip()
 
 
+# A neutralised factor is a different factor: it counts as its own attempt.
+TAG = " @ 中性化:"
+NEUTRAL_SETS = {"none": ((), "不处理"), "industry": (("industry",), "行业"), "size": (("size",), "市值"), "both": (("industry", "size"), "行业和市值")}
+
+
+def tagged(canonical: str, neutral: tuple[str, ...]) -> str:
+    return canonical + TAG + "+".join(neutral) if neutral else canonical
+
+
+def neutral_choice(selected, fields: list[str]) -> dict:
+    """Which exposures to remove before ranking. Only what the data can support is offered."""
+    usable = [k for k, (parts, _) in NEUTRAL_SETS.items() if all(NEUTRAL[p][1] in fields for p in parts)]
+    if selected not in NEUTRAL_SETS:
+        raise RequestError("中性化选项无效。")
+    why = ("每日用因子排名对所选变量作横截面回归，以残差代替原因子，再进行全部检验。中性化前后按两个公式计数。" if len(usable) > 1 else
+           "该数据不含行业和市值字段，无法进行中性化。可通过 Tushare Pro 获取，或导入包含这两列的文件。")
+    return choice("neutral", "是否剔除行业或市值对因子的影响？", why, [(k, NEUTRAL_SETS[k][1]) for k in usable], selected if selected in usable else "none")
+
+
 class ResearchService:
     def __init__(self, store: ExperimentStore | None = None, llm: LLMClient | None = None, runtime: str = "本地后端") -> None:
         self.store = store or ExperimentStore(":memory:")
@@ -90,7 +113,7 @@ class ResearchService:
         self.market_keys: dict[str, str] = {}
         self.download: market.Download | None = None
 
-    METHODS = ("status", "connect_model", "disconnect_model", "list_models", "market_start", "market_step", "market_forget", "export", "dataset", "upload", "bars", "selection", "plan", "validate", "start", "step", "history", "get", "report", "window", "next")
+    METHODS = ("status", "connect_model", "disconnect_model", "list_models", "market_start", "market_step", "market_forget", "export", "dataset", "inspect_csv", "upload", "attach", "bars", "selection", "plan", "validate", "start", "step", "history", "get", "report", "window", "next")
 
     def call(self, method: str, params: dict | None = None) -> dict:
         """Dispatch one request. Expected problems come back as ``{"error": ...}``."""
@@ -100,7 +123,7 @@ class ResearchService:
             if params is not None and not isinstance(params, dict):
                 raise RequestError("请求参数格式不正确。")
             return clean(getattr(self, method)(params or {}))
-        except (RequestError, market.MarketError, PlanError, FormulaError, LLMOutputError, DataQualityError) as exc:
+        except (RequestError, TableError, market.MarketError, PlanError, FormulaError, LLMOutputError, DataQualityError) as exc:
             return {"error": str(exc)}
 
     def call_json(self, method: str, body: str) -> str:
@@ -127,7 +150,8 @@ class ResearchService:
             "markets": [{"id": k, **p, "connected": k in self.market_keys, "start": f"{market.today() - timedelta(days=p['days'])}", "end": f"{market.today() - timedelta(days=1)}"}
                         for k, p in market.PROVIDERS.items()], "examples": EXAMPLES,
             "datasets": extra + [{"id": k, **{f: v for f, v in info.items() if f != "file"}} for k, info in BUILT_IN.items()],
-            "operators": [{"signature": s.signature, "about": s.description, "category": s.category} for s in list_operators(implemented=True)],
+            "operators": [{"signature": s.signature, "about": OPERATORS[s.name], "category": s.category} for s in list_operators(implemented=True)],
+            "handbook": handbook(),
             "spec": EvalSpec().to_dict(),
         }
 
@@ -166,7 +190,10 @@ class ResearchService:
             raise RequestError(f"请填写你自己的 {about['label']} Key。")
         if key and (not key.isascii() or not key.isprintable() or " " in key):
             raise RequestError("API Key 含有空格或特殊字符，请重新复制。")
-        symbols = market.clean_symbols(provider, text(params, "symbols", 3000))
+        index = params.get("index") or None
+        if index is not None and index not in {i["id"] for i in about.get("indexes", [])}:
+            raise RequestError("不支持该指数。")
+        symbols = [] if index else market.clean_symbols(provider, text(params, "symbols", 10_000))
         try:
             start, end = date.fromisoformat(text(params, "start", 10)), date.fromisoformat(text(params, "end", 10))
         except ValueError as exc:
@@ -174,8 +201,12 @@ class ResearchService:
         end = min(end, market.today() - timedelta(days=1))
         if not 180 <= (end - start).days <= 3660:
             raise RequestError("时间范围需要在半年到十年之间。")
-        self.download = market.Download(provider, key, symbols, start, end)
-        return {"status": "running", "done": 0, "total": len(symbols), "failed": [], "wait": 0, "symbol": symbols[0]}
+        self.download = market.Download(provider, key, symbols, start, end, index=index, extras=bool(params.get("extras")) and provider == "tushare")
+        return self.progress(self.download)
+
+    @staticmethod
+    def progress(job: market.Download, wait: float = 0) -> dict:
+        return {"status": "running", "done": job.position, "total": job.total, "failed": job.failed, "wait": round(wait), "symbol": job.current}
 
     def market_step(self, _params: dict) -> dict:
         """Fetch one code. When all are done, the prices become a normal dataset."""
@@ -186,7 +217,7 @@ class ResearchService:
             wait = job.step()
             if job._key and job.frames:  # Only a key that has worked is remembered.
                 self.market_keys[job.provider] = job._key
-            reply = {"status": "running", "done": job.position, "total": len(job.symbols), "failed": job.failed, "wait": round(wait), "symbol": job.symbols[min(job.position, len(job.symbols) - 1)]}
+            reply = self.progress(job, wait)
             if not job.done:
                 return reply
             raw, info = job.result()
@@ -211,6 +242,7 @@ class ResearchService:
         if data.info["kind"] != "api":
             raise RequestError("只有通过行情接口取得的数据可以导出。")
         columns = ["open", "high", "low", "close", "volume", "amount", "vwap"]
+        columns += [c for c in ("market_cap", "industry") if c in data.panel and data.panel[c].notna().any()]
         rows = data.panel[columns].dropna(subset=columns[:5]).reset_index()
         rows["date"] = rows["date"].dt.strftime("%Y-%m-%d")
         return {"name": f"{data.id}-{rows['date'].iloc[-1]}.csv", "csv": rows.to_csv(index=False, float_format="%.10g")}
@@ -218,25 +250,50 @@ class ResearchService:
     def dataset(self, params: dict) -> dict:
         data = self.load(params.get("dataset"))
         summary = data.summary()
-        return {**summary, "asset_names": data.assets, "field_notes": describe(summary["fields"])}
+        return {**summary, "asset_names": data.assets, "field_notes": describe(summary["fields"], data.extra)}
+
+    @staticmethod
+    def table(params: dict) -> tuple[str, str, dict | None]:
+        body, columns = params.get("csv"), params.get("columns")
+        if not isinstance(body, str) or not body.strip():
+            raise RequestError("文件是空的。")
+        if len(body) > MAX_CSV:
+            raise RequestError(f"文件不能超过 {MAX_CSV // 1_000_000} MB。可按股票池或日期拆分后再导入。")
+        if columns is not None and not (isinstance(columns, dict) and all(isinstance(v, str) for v in columns.values())):
+            raise RequestError("列设置格式不正确。")
+        return body, text(params, "name", 80, required=False) or "自带数据", columns
+
+    def inspect_csv(self, params: dict) -> dict:
+        """Read the head of a file and propose what each column means. Nothing is loaded yet."""
+        return inspect(self.table(params)[0])
 
     def upload(self, params: dict) -> dict:
         """Load a CSV the user picked. It stays in this process and is not written to disk."""
-        body = params.get("csv")
-        if not isinstance(body, str) or not body.strip():
-            raise RequestError("文件是空的。")
-        if len(body) > 5_000_000:
-            raise RequestError("文件不能超过 5 MB。")
-        name = text(params, "name", 80, required=False) or "自带数据"
-        try:
-            raw = read_prices(io.StringIO(body))
-        except (ValueError, TypeError) as exc:
-            raise RequestError(f"无法读取这份 CSV：{str(exc)[:120]}") from exc
-        info = {"name": f"自带数据：{name}", "kind": "user", "about": "由你提供的日频数据。",
-                "caution": "来源、复权方式和是否包含退市股票由你负责。系统只检查格式和明显错误。"}
+        body, name, columns = self.table(params)
+        raw, extra, notes = apply(body, columns)
+        info = {"name": f"自带数据：{name}", "kind": "user", "about": "由用户提供的日频行情。" + (f"含附加字段：{'、'.join(extra.values())}。" if extra else ""),
+                "caution": "来源、复权方式和是否包含退市股票由用户负责。系统仅检查格式和明显错误。", "extra": extra}
         data = make_dataset("user", raw, info)
+        data.checks[:0] = notes
         self.add_dataset(data)
         return self.dataset({"dataset": "user"})
+
+    def attach(self, params: dict) -> dict:
+        """Join a file of daily observations (posts, valuations, ...) to prices that are already loaded."""
+        body, name, columns = self.table(params)
+        base = self.load(params.get("dataset"))
+        rows, extra, notes = apply(body, columns)
+        traits = [c for c in ("market_cap", "industry") if c in rows]
+        rows = rows[["date", "asset", *extra, *traits]]
+        if not extra and not traits:
+            raise RequestError("没有可以附加的列。请至少将一列设为市值、行业、发帖数、正负面帖子数或自定义字段。")
+        merged = f"user-{base.id.removeprefix('user-')}"
+        short = re.sub(r"^(真实行情|自带数据|合成市场 \w)：", "", base.info["name"]).partition(" + ")[0]
+        info = {**base.info, "id": merged, "name": f"自带数据：{short} + {name}", "kind": "user",
+                "about": f"行情为“{short}”，附加字段为{'、'.join([*{**base.extra, **extra}.values(), *(LABELS[c] for c in traits)])}。",
+                "caution": f"{base.info.get('caution', '')}附加字段由用户提供，日期应为当时能够获知该数据的日期。"}
+        self.add_dataset(attach(base, rows, extra, info, counts=params.get("how") != "last", checks=notes))
+        return self.dataset({"dataset": merged})
 
     def bars(self, params: dict) -> dict:
         data = self.load(params.get("dataset"))
@@ -272,8 +329,14 @@ class ResearchService:
         facts = [f"{asset}，{dates[a]} 至 {dates[b]}，{b - a + 1} 个交易日。",
                  f"收盘价变化 {gain:+.1%}，在 {int(change.notna().sum())} 个标的中强于 {max(percentile - 1 / len(change), 0):.0%}。",
                  f"日均成交量是此前 20 日的 {ratio:.2f} 倍。" if math.isfinite(ratio) else "选区之前不足 5 日，无法比较成交量。"]
-        return {"facts": facts, "question": f"像 {asset} 这段走势一样{crowd}{move}的{noun}，未来 5 日相对其他{noun}会怎样？",
-                "note": "一段走势只能提出问题，不能回答问题。没有显示选区之后的涨跌，避免先看到答案再定方向。"}
+        # N closing prices span N - 1 return intervals. Keep the observed price
+        # window in the prompt where supported, leaving the forecast direction open.
+        window = b - a
+        observed = f"过去 {window} 日" if 2 <= window <= 60 else ""
+        note = ("已带入价格回看期。成交量比较按方案中的公式执行。" if observed else
+                "选区超出 2 至 60 日的回看范围，方案默认按 5 日回看，请另选窗口。")
+        return {"facts": facts, "question": f"像 {asset} 这段走势一样，{observed}{crowd}{move}的{noun}，未来 5 日相对其他{noun}会怎样？",
+                "note": f"{note}这段走势只用于提出问题，检验会观察整组标的。"}
 
     # -- plan ---------------------------------------------------------------
     def plan(self, params: dict) -> dict:
@@ -283,39 +346,47 @@ class ResearchService:
         if not isinstance(answers, dict) or answers.get("outcome") not in (None, "higher", "lower"):
             raise RequestError("方案选项格式不正确。")
         try:
-            answers = {k: (v if k == "outcome" else int(v)) for k, v in answers.items()
+            neutral = answers.pop("neutral", None) or "none"
+            answers = {k: (v if k == "outcome" or v == "6-20" and k == "horizon" else int(v)) for k, v in answers.items()
                        if k in ("outcome", "horizon", "lookback", "volume_base") and v not in (None, "")}
         except (TypeError, ValueError) as exc:
             raise RequestError("方案选项必须是数字。") from exc
         mode = params.get("mode", "rules")
         formula = text(params, "formula", 1000, required=False)
         if formula:
-            plan = manual_plan(question, answers, formula, text(params, "title", 40, required=False))
+            controls = params.get("controls") or {}
+            if not isinstance(controls, dict) or len(controls) > 3 or not all(isinstance(v, str) for v in controls.values()):
+                raise RequestError("控制因子格式不正确，最多 3 个。")
+            for item in controls.values():
+                parse_formula(item, data.extra)
+            plan = manual_plan(question, answers, formula, text(params, "title", 40, required=False), logic=text(params, "logic", 300, required=False), controls=controls)
         elif mode in ("mock", "llm"):
             llm = self.llm if mode == "llm" else MockLLMClient()
             if llm is None:
                 raise RequestError("还没有连接模型。请先填写你自己的 API Key，或改用规则模板。")
-            plan = LLMPlanner(llm).plan(question, answers, fields=data.summary()["fields"], related=self.store.recent(data.fingerprint), hint=params.get("source_hint"))
+            plan = LLMPlanner(llm).plan(question, answers, fields=data.summary()["fields"], related=self.store.recent(data.fingerprint), hint=params.get("source_hint"), extra=data.extra)
             if mode == "mock":
                 plan["notes"].append("这是手写的固定输入，不读取你的问题，始终检验“价涨量缩”这一组公式。")
         elif mode == "rules":
             plan = RulePlanner().plan(question, answers)
         else:
             raise RequestError("不支持的候选来源。")
+        plan["choices"].append(neutral_choice(neutral, data.summary()["fields"]))
         noun = data.info.get("noun", "股票")
         for part in ("hypothesis", "choices", "notes", "candidates"):
             if part in plan:
                 plan[part] = rename(plan[part], noun)
         plan["dataset"], plan["mode"], plan["parent_run_id"] = data.id, mode, params.get("parent_run_id")
         for item in plan["candidates"]:
-            item["validation"] = validate_formula(item["formula"])
+            item["validation"] = validate_formula(item["formula"], data.extra)
         legal = [c["formula"] for c in plan["candidates"] if c["validation"]["ok"] and c["role"] == "candidate"]
         plan["related"] = self.store.related(legal) if legal else []
         plan["tried"] = len(self.store.tried(data.fingerprint, plan["horizon"]))
         return plan
 
     def validate(self, params: dict) -> dict:
-        return validate_formula(text(params, "formula", 1000))
+        extra = self.load(params["dataset"]).extra if params.get("dataset") else ()
+        return validate_formula(text(params, "formula", 1000), extra)
 
     # -- run ----------------------------------------------------------------
     def start(self, params: dict) -> dict:
@@ -329,7 +400,9 @@ class ResearchService:
             raise RequestError("请先确认预期方向。")
         direction = 1 if answers["outcome"] == "higher" else -1
         try:
-            spec = EvalSpec(horizon=int(plan.get("horizon", 5)))
+            spec = EvalSpec(horizon=int(plan.get("horizon", 5)), skip=int(plan.get("skip") or 0), neutral=NEUTRAL_SETS[answers.get("neutral") or "none"][0])
+        except KeyError as exc:
+            raise RequestError("中性化选项无效。") from exc
         except (TypeError, ValueError) as exc:
             raise RequestError(str(exc)) from exc
         items = plan.get("candidates")
@@ -341,7 +414,7 @@ class ResearchService:
                 raise RequestError("候选格式不正确。")
             formula = text(item, "formula", 1000)
             role = "control" if item.get("role") == "control" else "candidate"
-            check = validate_formula(formula)
+            check = validate_formula(formula, data.extra)
             entry = {
                 "name": re.sub(r"\W+", "_", str(item.get("name") or f"c{i + 1}"))[:40], "title": str(item.get("title") or f"候选 {i + 1}")[:40],
                 "formula": formula, "logic": str(item.get("logic") or "")[:300], "role": role, "direction": direction,
@@ -349,7 +422,7 @@ class ResearchService:
                 "source": str(item.get("source") or "用户填写")[:40], "status": "pending", "canonical": None,
             }
             if check["ok"]:
-                entry["canonical"] = canonical_formula(formula)
+                entry["canonical"] = tagged(canonical_formula(formula, data.extra), spec.neutral)
                 if role == "candidate":
                     legal.add(entry["canonical"])
             results.append(entry)
@@ -366,7 +439,7 @@ class ResearchService:
             "results": results,
         }
         record["dates"] = [f"{d:%Y-%m-%d}" for d in data.dates]
-        self.active[run_id] = {"record": record, "spec": spec, "label": label_matrix(data.panel, spec.horizon), "peers": self.peers(data, spec)}
+        self.active[run_id] = {"record": record, "spec": spec, "label": label_matrix(data.panel, spec.horizon, spec.skip), "peers": self.peers(data, spec)}
         self.store.save_run(record)
         return record
 
@@ -374,8 +447,9 @@ class ResearchService:
         """Recompute formulas that passed before, for the redundancy check."""
         found = []
         for row in self.store.passed(data.fingerprint, spec.horizon):
+            neutral = tuple(filter(None, row["canonical"].partition(TAG)[2].split("+")))
             try:
-                found.append((row["canonical"], f"实验 #{row['id']}", compute_factor(row["formula"], data.panel)[0]))
+                found.append((row["canonical"], f"实验 #{row['id']}", factor_values(row["formula"], data.panel, EvalSpec(horizon=spec.horizon, skip=spec.skip, neutral=neutral, min_coverage=0.0))[0]))
             except (FormulaError, ComputeError):
                 continue
         return found
@@ -402,7 +476,7 @@ class ResearchService:
     def process(self, entry: dict, state: dict) -> None:
         record, spec = state["record"], state["spec"]
         data = self.load(record["dataset"]["id"])
-        check = validate_formula(entry["formula"])
+        check = validate_formula(entry["formula"], data.extra)
         entry["validation"] = check
         if not check["ok"]:
             entry.update(status="illegal", error=check["error"])
@@ -415,19 +489,18 @@ class ResearchService:
             keep = {k: entry[k] for k in ("name", "title", "logic", "source")}
             entry.update({**known["result"], **keep, "reused_from": known["id"], "reused_run": known["run_id"]})
             return
-        others = [(name, values) for canonical, name, values in state["peers"] if canonical != entry["canonical"]]
+        # The same formula with other neutralisation is a variant, not a rival, so it is not compared with itself.
+        others = [(name, values) for canonical, name, values in state["peers"] if canonical.partition(TAG)[0] != entry["canonical"].partition(TAG)[0]]
         try:
             outcome = evaluate(entry["formula"], data.panel, entry["direction"], spec, label=state["label"],
-                               controls=entry["controls"], peers=others, trials=record["trials"])
+                               controls=entry["controls"], peers=others, trials=record["trials"], sealed=entry["role"] == "control")
         except (ComputeError, FormulaError) as exc:
             entry.update(status="compute_failed", error=str(exc), error_kind=exc.kind)
             return
         matrix = outcome.pop("matrix")
         entry.update(outcome, status=outcome["verdict"])
-        if entry["role"] == "control":
-            # Controls explain other candidates. They are not judged, so their out-of-sample stays closed.
-            entry.update(status="control", checks=[], out_sample=None)
-        elif entry["status"] == "passed":
+        # Controls explain other candidates. They come back as "control", with their out-of-sample still closed.
+        if entry["status"] == "passed":
             state["peers"].append((entry["canonical"], entry["title"], matrix))
 
     # -- read back ----------------------------------------------------------
@@ -445,7 +518,7 @@ class ResearchService:
         for r in self.store.history():
             lead = next((x for x in r["results"] if x["role"] == "candidate" and x.get("in_sample")), None)
             rows.append({k: r.get(k) for k in ("run_id", "parent_run_id", "created_at", "question", "status", "source", "trials", "answers")} | {
-                "dataset": r["dataset"]["name"], "horizon": r["spec"]["horizon"], "title": r.get("conclusion", {}).get("title", "未完成"),
+                "dataset": r["dataset"]["name"], "horizon": r["spec"]["horizon"], "skip": r["spec"].get("skip", 0), "title": r.get("conclusion", {}).get("title", "未完成"),
                 "level": r.get("conclusion", {}).get("level", "none"),
                 "counts": {s: sum(x["status"] == s and x["role"] == "candidate" for x in r["results"]) for s in ("passed", "failed", "insufficient", "illegal", "compute_failed")},
                 "lead": lead and {"title": lead["title"], "formula": lead["formula"], "status": lead["status"], "rank_ic": lead["in_sample"]["rank_ic"],
@@ -473,7 +546,7 @@ class ResearchService:
         inside, outside = padded[a : b + 1], np.concatenate([padded[:a], padded[b + 1 :]])
         inside, outside = inside[np.isfinite(inside)], outside[np.isfinite(outside)]
         if len(inside) < 5:
-            raise RequestError("选区内不足 5 个有效交易日，或这段样本外还没有打开。")
+            raise RequestError("选区内不足 5 个有效交易日，或该区间的样本外检验尚未进行。")
         sign = result["direction"]
         aligned = float((sign * inside > 0).mean())
         facts = [f"{dates[a]} 至 {dates[b]}，{len(inside)} 个有效交易日。",
@@ -483,7 +556,7 @@ class ResearchService:
             facts.append("这段时间假设不成立，其余时间成立。可以检查这段时期的市场环境或数据是否有变化。")
         elif len(outside) and sign * inside.mean() > 2 * sign * outside.mean() > 0:
             facts.append("整体结果相当一部分来自这段时间，稳定性存疑。")
-        return {"facts": facts, "note": "这是对已有结果的描述，没有重新检验，也不能用来挑选更好看的区间。"}
+        return {"facts": facts, "note": "该说明仅描述已有结果，未重新检验，不能用于挑选表现较好的区间。"}
 
     def next(self, params: dict) -> dict:
         """Suggestions for the next round; with a model connected, it may add formulas."""
@@ -494,5 +567,5 @@ class ResearchService:
 
             for item in CritiqueAgent(self.llm).run(record)[:3]:
                 ideas.append({"id": f"model_{item['name']}", "title": f"模型建议：{item['title']}", "why": item["logic"],
-                              "patch": {"formula": item["formula"], "title": item["title"]}, "validation": validate_formula(item["formula"])})
+                              "patch": {"formula": item["formula"], "title": item["title"]}, "validation": validate_formula(item["formula"], record["dataset"].get("extra", {}))})
         return {"suggestions": ideas}
