@@ -107,10 +107,10 @@ def monotonicity(means: list[float]) -> float:
     return float(np.corrcoef(order, pd.Series(values).rank().to_numpy())[0, 1])
 
 
-def top_group_turnover(factor: np.ndarray, groups: int) -> float:
-    """Average share of the top group replaced from one day to the next."""
+def top_group_turnover(factor: np.ndarray, groups: int, lag: int = 1) -> float:
+    """Average share of the top group replaced ``lag`` days later."""
     top = rank_rows(factor) > 1 - 1 / groups + 1e-9
     size = top.sum(axis=1)
-    stay = (top[1:] & top[:-1]).sum(axis=1)
-    valid = (size[1:] > 0) & (size[:-1] > 0)
-    return float(np.mean(1 - stay[valid] / size[1:][valid])) if valid.any() else math.nan
+    stay = (top[lag:] & top[:-lag]).sum(axis=1)
+    valid = (size[lag:] > 0) & (size[:-lag] > 0)
+    return float(np.mean(1 - stay[valid] / size[lag:][valid])) if valid.any() else math.nan
