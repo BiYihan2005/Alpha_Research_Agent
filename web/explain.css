@@ -1,0 +1,136 @@
+/* The glossary inherits the size, weight and color of the surrounding sentence. */
+button.explain-term {
+  appearance: none;
+  display: inline;
+  min-height: 0;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  vertical-align: baseline;
+  cursor: help;
+  text-decoration: underline dotted var(--muted, var(--soft)) 1px;
+  text-underline-offset: .21em;
+}
+button.explain-term:hover:not(:disabled),
+button.explain-term[aria-describedby] {
+  background: transparent;
+  color: var(--brand, var(--link));
+  text-decoration-color: currentColor;
+  text-decoration-style: solid;
+}
+button.explain-term:focus-visible {
+  outline: 2px solid var(--brand, var(--link));
+  outline-offset: 3px;
+}
+.explain-tip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 2000;
+  width: min(21rem, calc(100vw - 20px));
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  padding: 16px 19px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper, var(--card));
+  color: var(--muted, var(--soft));
+  font: 400 var(--text-small)/1.75 Inter, "PingFang SC", var(--sans);
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 6px 26px rgb(0 0 0 / .08);
+}
+.explain-tip strong {
+  display: block;
+  color: var(--ink);
+  margin-bottom: 8px;
+  font: 650 var(--text-card)/1.4 var(--sans);
+}
+.explain-mast strong::after {
+  content: "✦";
+  color: #c49028;
+  font: normal 400 .62em/1 sans-serif;
+  margin-left: .35em;
+  vertical-align: top;
+}
+.explain-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 12px;
+}
+.explain-feedback { flex-basis: 100%; font-size: var(--text-note); color: var(--muted, var(--soft)); }
+.explain-feedback:empty, .explain-print { display: none; }
+
+@media print {
+  .explain-tip, .explain-tools, body.explain-printing > :not(.explain-print),
+  body.explain-printing dialog, body.explain-printing dialog::backdrop { display: none !important; }
+  body.explain-printing {
+    display: block !important;
+    margin: 0;
+    background: white;
+    color: #111;
+    overflow: visible !important;
+    height: auto;
+  }
+  body.explain-printing > .explain-print {
+    display: block !important;
+    --explain-serif: Georgia, "Times New Roman", "Songti SC", SimSun, serif;
+    color: #111;
+    background: white;
+    color-scheme: light;
+    overflow-wrap: anywhere;
+    font: 400 10pt/1.6 Inter, "PingFang SC", sans-serif;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .explain-mast {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 9pt;
+    border-bottom: .5pt solid #ccc;
+    color: #555;
+  }
+  .explain-mast strong { color: #111; font: italic 24pt/1.1 var(--explain-serif); }
+  .explain-mast strong span, .explain-site { color: #3056d8; }
+  .explain-print h1, .explain-print h2 { color: #111; break-after: avoid; }
+  .explain-print h1 { font: 500 27pt/1.28 var(--explain-serif); margin: 14pt 0 8pt; }
+  .explain-print h2 { font: 500 16pt/1.4 var(--explain-serif); margin: 12pt 0 6pt; }
+  .explain-print p { margin: 5pt 0; }
+  .explain-print > p:not(.explain-lead) { color: #555; font-size: 9pt; }
+  .explain-print .explain-lead {
+    border-top: .5pt solid #ccc;
+    padding-top: 10pt;
+    margin-top: 10pt;
+    font-size: 12pt;
+  }
+  .explain-print section { break-inside: avoid; border-top: .5pt solid #ccc; margin: 13pt 0; }
+  .explain-print code { display: block; color: #333; background: transparent; font-size: 9pt; white-space: pre-wrap; }
+  .explain-print .explain-metrics { display: flex; flex-wrap: wrap; gap: 6pt 20pt; color: #555; }
+  .explain-metrics b { color: #111; font: 500 14pt/1.3 var(--explain-serif); }
+  .explain-metrics span {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6pt;
+  }
+  .explain-print table { display: table; table-layout: fixed; width: 100%; font-size: 9pt; }
+  .explain-print tr { display: table-row; break-inside: avoid; }
+  .explain-print th, .explain-print td {
+    display: table-cell;
+    padding: 4pt 6pt 4pt 0;
+    text-align: left;
+    vertical-align: top;
+    color: #111;
+    border-bottom: .5pt solid #ddd;
+    white-space: normal;
+  }
+  .explain-print th:nth-child(1) { width: 20%; }
+  .explain-print th:nth-child(2) { width: 11%; }
+}

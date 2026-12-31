@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Iterable
 
 from alpha_agent.dsl.operator_registry import UnsupportedOperatorError, get_operator
 
@@ -69,7 +70,8 @@ def literal_number(node: ast.AST) -> float | None:
 
 
 class _Checker:
-    def __init__(self) -> None:
+    def __init__(self, extra: Iterable[str] = ()) -> None:
+        self.allowed = ALLOWED_VARIABLES | set(extra)
         self.operators: set[str] = set()
         self.variables: set[str] = set()
         self.nodes = 0
@@ -100,8 +102,8 @@ class _Checker:
     def variable(self, name: str) -> None:
         if name in GROUP_VARIABLES:
             raise FormulaError("argument_type", f"{name} 是分组字段，只能作为 group_* 算子的第二个参数。")
-        if name not in ALLOWED_VARIABLES:
-            hint = "它是算子，需要带括号和参数。" if get_operator(name) else "不在允许的数据字段中。"
+        if name not in self.allowed:
+            hint = "它是算子，需要带括号和参数。" if get_operator(name) else "当前数据没有该字段。如为自有数据，请先在“数据与接口”页导入。"
             raise FormulaError("unknown_field", f"未知字段 {name}：{hint}")
         self.variables.add("return" if name == "returns" else name)
 
@@ -143,8 +145,11 @@ class _Checker:
             raise FormulaError("argument_type", f"{name} 的截尾比例须在 0 到 0.5 之间。")
 
 
-def parse_formula(formula: str) -> tuple[ast.expr, _Checker]:
-    """Parse and check a formula, or raise :class:`FormulaError`."""
+def parse_formula(formula: str, extra: Iterable[str] = ()) -> tuple[ast.expr, _Checker]:
+    """Parse and check a formula, or raise :class:`FormulaError`.
+
+    ``extra`` names the custom fields of the dataset in use. They are plain data columns.
+    """
     if not isinstance(formula, str) or not formula.strip():
         raise FormulaError("syntax", "公式为空。")
     if len(formula) > MAX_LENGTH:
@@ -153,17 +158,17 @@ def parse_formula(formula: str) -> tuple[ast.expr, _Checker]:
         tree = ast.parse(normalize_formula(formula.strip()), mode="eval").body
     except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
         raise FormulaError("syntax", "公式语法不完整，请检查括号、逗号和运算符。") from exc
-    checker = _Checker()
+    checker = _Checker(extra)
     checker.expression(tree)
     if not checker.variables - GROUP_VARIABLES:
         raise FormulaError("no_field", "公式没有使用任何行情字段，对所有股票都一样，无法排序。")
     return tree, checker
 
 
-def validate_formula(formula: str) -> dict:
+def validate_formula(formula: str, extra: Iterable[str] = ()) -> dict:
     """Return legality only. A legal formula may still be useless or uncomputable."""
     try:
-        _, checker = parse_formula(formula)
+        _, checker = parse_formula(formula, extra)
     except FormulaError as exc:
         return {"ok": False, "error": str(exc), "error_type": exc.kind, "used_operators": [], "used_variables": []}
     return {

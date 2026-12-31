@@ -32,3 +32,11 @@ export function tag(kind, text) {
 
 export const signed = (value, digits = 3) => (value === null || value === undefined ? "—" : `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(digits)}`);
 export const percent = (value, digits = 0) => (value === null || value === undefined ? "—" : `${(value * 100).toFixed(digits)}%`);
+// The return window in words. ``skip`` is only present for days 6 to 20.
+export const span = (spec) => (spec.skip ? `第 ${spec.skip + 1}–${spec.horizon} 日` : `${spec.horizon} 日`);
+
+export function table(head, rows, attributes = {}) {
+  return el("div", { class: "scroll" }, el("table", attributes,
+    el("thead", {}, el("tr", {}, head.map((h) => el("th", { scope: "col", class: h.num && "num" }, h.text ?? h)))),
+    el("tbody", {}, rows)));
+}

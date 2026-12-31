@@ -15,7 +15,7 @@ in-sample, so failed ideas do not use it up.
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -24,8 +24,12 @@ from alpha_agent.data.loader import forward_return
 from alpha_agent.dsl.complexity import formula_complexity
 from alpha_agent.dsl.parser import evaluate_formula
 from alpha_agent.evaluation import metrics as m
+from alpha_agent.evaluation.portfolio import backtest
+from alpha_agent.evaluation.regression import NEUTRAL, exposures, fama_macbeth, neutralise
 
-ENGINE_VERSION = "0.2.0"
+ENGINE_VERSION = "0.4.0"
+HORIZONS = (1, 5, 10, 20)
+WINDOWS = {(0, h) for h in HORIZONS} | {(5, 20)}  # (days left out, last day)
 
 
 @dataclass(frozen=True)
@@ -43,15 +47,30 @@ class EvalSpec:
     min_days_out: int = 40
     max_correlation: float = 0.7
     max_complexity: float = 14
+    skip: int = 0  # Days left out before the return starts. 5 with horizon 20 means days 6 to 20.
+    neutral: tuple[str, ...] = ()  # Exposures removed from the factor before anything is measured.
+    cost: float = 0.001  # Assumed cost of one buy or one sale. Used by ``after_cost`` only, never by the gate.
 
     def __post_init__(self) -> None:
-        if self.horizon not in (1, 5, 10, 20):
-            raise ValueError("预测期只支持 1、5、10、20 个交易日。")
+        if (self.skip, self.horizon) not in WINDOWS:
+            raise ValueError("预测期只支持 1、5、10、20 个交易日，或第 6–20 个交易日。")
         if self.groups not in (3, 5, 10) or not 0.4 <= self.in_sample <= 0.8:
             raise ValueError("分组数或样本内比例超出允许范围。")
+        if any(k not in NEUTRAL for k in self.neutral) or tuple(k for k in NEUTRAL if k in self.neutral) != self.neutral:
+            raise ValueError("中性化只支持行业和市值。")
+
+    @property
+    def holding(self) -> int:
+        return self.horizon - self.skip
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        values = asdict(self)
+        if not self.skip:  # Same record as before the option existed.
+            del values["skip"]
+        values["neutral"] = list(self.neutral)
+        if not self.neutral:
+            del values["neutral"]
+        return values
 
 
 class ComputeError(ValueError):
@@ -106,6 +125,24 @@ def compute_factor(formula: str, panel: pd.DataFrame, min_coverage: float = 0.0)
     if coverage < min_coverage:
         raise ComputeError("coverage", f"有效覆盖率只有 {coverage:.0%}，低于 {min_coverage:.0%}。")
     return matrix, {"coverage": coverage, "warmup_days": warmup, "leakage_cut": f"{dates[cut]:%Y-%m-%d}"}
+
+
+def factor_values(formula: str, panel: pd.DataFrame, spec: EvalSpec) -> tuple[np.ndarray, dict]:
+    """The factor as it will be ranked, after removing the exposures the plan names."""
+    matrix, computed = compute_factor(formula, panel, spec.min_coverage)
+    if not spec.neutral:
+        return matrix, computed
+    known = exposures(panel)
+    absent = [NEUTRAL[k][0] for k in spec.neutral if k not in known]
+    if absent:
+        raise ComputeError("neutral", f"该数据不含{'、'.join(absent)}字段，无法进行中性化。")
+    before = np.isfinite(matrix)
+    matrix = neutralise(matrix, known, spec.neutral)
+    kept = float(np.isfinite(matrix).sum() / max(before.sum(), 1))
+    if kept < spec.min_coverage:
+        raise ComputeError("neutral", f"中性化后仅保留 {kept:.0%} 的因子值，低于 {spec.min_coverage:.0%}。通常因行业或市值缺失较多，或股票数量相对行业数量过少。")
+    computed["coverage"] *= kept
+    return matrix, computed
 
 
 def split_dates(days: int, spec: EvalSpec) -> tuple[slice, slice]:
@@ -199,8 +236,53 @@ def judge(inside: dict, open_outside, direction: int, spec: EvalSpec, *, trials:
     return ("passed" if held else "failed"), checks, outside
 
 
-def label_matrix(panel: pd.DataFrame, horizon: int) -> np.ndarray:
-    return wide(forward_return(panel, horizon))
+def after_cost(matrix: np.ndarray, label: np.ndarray, rows: slice, direction: int, spec: EvalSpec) -> dict:
+    """What the favoured fifth earns over the average, before and after trading costs.
+
+    The group is rebuilt every ``holding`` days. Replacing a share ``turnover`` of it
+    means selling that share and buying the same amount, so the cost is paid twice.
+    A description only: no check reads these numbers.
+    """
+    favoured, future = direction * matrix[rows], label[rows]
+    means, _ = m.group_returns(favoured, future, spec.groups)
+    gross = means[-1] - float(np.nanmean(means)) if np.isfinite(means).any() else math.nan
+    turnover = m.top_group_turnover(favoured, spec.groups, spec.holding)
+    return {"gross": gross, "turnover": turnover, "net": gross - 2 * spec.cost * turnover,
+            "break_even": gross / (2 * turnover) if turnover > 0 else math.nan}
+
+
+def decay(matrix: np.ndarray, panel: pd.DataFrame, spec: EvalSpec) -> list[dict]:
+    """In-sample RankIC at other horizons, to see how fast the signal fades. Never out-of-sample."""
+    found = []
+    for horizon in HORIZONS:
+        rows, _ = split_dates(len(matrix), replace(spec, horizon=horizon, skip=0))
+        daily = m.rank_correlation(matrix[rows], label_matrix(panel, horizon)[rows], min(spec.min_assets, 5))
+        found.append({"horizon": horizon, "rank_ic": float(np.nanmean(daily)) if np.isfinite(daily).any() else math.nan})
+    return found
+
+
+def regressions(matrix: np.ndarray, label: np.ndarray, rows: slice, spec: EvalSpec, controls: dict[str, np.ndarray], known: dict[str, np.ndarray]) -> list[dict]:
+    """Fama-MacBeth with the factor alone, then with every control the data allows. Not part of the verdict."""
+    models = [fama_macbeth(label[rows], {"因子": matrix[rows]}, spec.horizon)]
+    others = {name: values[rows] for name, values in controls.items()}
+    if "size" in known:
+        others["对数市值"] = known["size"][rows]
+    industry = known["industry"][rows] if "industry" in known else None
+    if others or industry is not None:
+        models.append(fama_macbeth(label[rows], {"因子": matrix[rows], **others}, spec.horizon, industry))
+    return [model for model in models if model]
+
+
+def by_quarter(daily: np.ndarray, dates: pd.DatetimeIndex, boundary: int) -> list[dict]:
+    """Average daily RankIC per calendar quarter, for the days that were opened."""
+    frame = pd.DataFrame({"ic": daily, "quarter": dates[: len(daily)].to_period("Q"), "outside": np.arange(len(daily)) >= boundary})
+    seen = frame.dropna(subset=["ic"]).groupby(["quarter", "outside"])["ic"].agg(["mean", "size"])
+    return [{"quarter": f"{q.year} Q{q.quarter}", "outside": bool(out), "days": int(row["size"]), "rank_ic": float(row["mean"])}
+            for (q, out), row in seen.iterrows() if row["size"] >= 10]
+
+
+def label_matrix(panel: pd.DataFrame, horizon: int, skip: int = 0) -> np.ndarray:
+    return wide(forward_return(panel, horizon, skip))
 
 
 def mean_rank_correlation(a: np.ndarray, b: np.ndarray, rows: slice) -> float:
@@ -210,19 +292,25 @@ def mean_rank_correlation(a: np.ndarray, b: np.ndarray, rows: slice) -> float:
 
 
 def evaluate(formula: str, panel: pd.DataFrame, direction: int, spec: EvalSpec, *, label: np.ndarray | None = None,
-             controls: dict[str, str] | None = None, peers: list[tuple[str, np.ndarray]] | None = None, trials: int = 1) -> dict:
-    """Compute, measure and judge one formula."""
-    label = label_matrix(panel, spec.horizon) if label is None else label
-    matrix, computed = compute_factor(formula, panel, spec.min_coverage)
-    control_values = {name: compute_factor(text, panel)[0] for name, text in (controls or {}).items()}
+             controls: dict[str, str] | None = None, peers: list[tuple[str, np.ndarray]] | None = None, trials: int = 1, sealed: bool = False) -> dict:
+    """Compute, measure and judge one formula. ``sealed`` measures in-sample only and gives no verdict."""
+    label = label_matrix(panel, spec.horizon, spec.skip) if label is None else label
+    matrix, computed = factor_values(formula, panel, spec)
+    control_values = {name: factor_values(text, panel, replace(spec, min_coverage=0.0))[0] for name, text in (controls or {}).items()}
     rows_in, rows_out = split_dates(len(matrix), spec)
     inside = measure(matrix, label, rows_in, direction, spec, control_values)
     nearest = max(((mean_rank_correlation(matrix, values, rows_in), name) for name, values in peers or []), default=(0.0, ""))
     complexity = formula_complexity(formula)
-    verdict, checks, outside = judge(
+    verdict, checks, outside = ("control", [], None) if sealed else judge(
         inside, lambda: measure(matrix, label, rows_out, direction, spec, control_values), direction, spec,
         trials=trials, correlation=nearest, complexity=complexity,
     )
+    segments = {"in_sample": rows_in, "out_sample": None if outside is None else rows_out}
+    portfolio = regression = None
+    if not sealed:
+        opens, dates, known = wide(panel["open"]), panel.index.levels[0], exposures(panel)
+        portfolio = {name: rows and backtest(matrix, opens, rows, direction, spec, dates) for name, rows in segments.items()}
+        regression = {name: rows and regressions(matrix, label, rows, spec, control_values, known) for name, rows in segments.items()}
     shown = slice(0, rows_in.stop) if outside is None else slice(0, len(matrix))
     daily = m.rank_correlation(matrix[shown], label[shown])
     if outside is not None:
@@ -231,5 +319,9 @@ def evaluate(formula: str, panel: pd.DataFrame, direction: int, spec: EvalSpec, 
         "matrix": matrix, "verdict": verdict, "checks": checks, "in_sample": inside, "out_sample": outside,
         "daily_rank_ic": daily, "coverage": computed["coverage"], "warmup_days": computed["warmup_days"],
         "leakage_cut": computed["leakage_cut"], "turnover": m.top_group_turnover(matrix[shown], spec.groups),
+        "after_cost": {"in_sample": after_cost(matrix, label, rows_in, direction, spec),
+                       "out_sample": None if outside is None else after_cost(matrix, label, rows_out, direction, spec)},
+        "portfolio": portfolio, "regression": regression,
+        "decay": decay(matrix, panel, spec), "quarters": by_quarter(daily, panel.index.levels[0], rows_out.start),
         "max_correlation": nearest[0], "nearest": nearest[1], "complexity": complexity, "trials": trials,
     }

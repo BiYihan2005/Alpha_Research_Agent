@@ -21,11 +21,11 @@ class MockLLMClient(LLMClient):
         "outcome": "lower",
     }
     formulas = [
-        {"name": "price_up_volume_down", "title": "价涨量缩", "logic": "涨幅排名高、量比排名低时分数高。",
+        {"name": "price_up_volume_down", "title": "价涨量缩", "logic": "涨幅排名较高且量比排名较低时，因子值较高。",
          "formula": "rank(ts_delta(close, 5) / ts_delay(close, 5)) - rank(volume / ts_mean(volume, 20))"},
         {"name": "momentum_volume_rank", "title": "价格强于量能", "logic": "价格变化与成交量位置之差。",
          "formula": "rank(ts_delta(close, 5)) - rank(ts_rank(volume, 20))"},
-        {"name": "return_volume_corr", "title": "量价相关性弱", "logic": "收益与成交量越不同步，分数越高。",
+        {"name": "return_volume_corr", "title": "量价相关性弱", "logic": "收益率与成交量的相关性越低，因子值越高。",
          "formula": "-rank(ts_corr(return, volume, 10))"},
         {"name": "future_price", "title": "故意写错：读取未来价格", "logic": "用来确认校验器会拦下时间泄漏。",
          "formula": "rank(ts_delay(close, -5) / close)"},

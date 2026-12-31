@@ -1,0 +1,22 @@
+name: 分享检验
+description: 发布检验报告，包括未通过的结果
+title: "[分享检验] "
+body:
+  - type: input
+    id: question
+    attributes: { label: 检验假设, placeholder: 过去 5 日跌幅较大的股票，未来 5 日会跑赢其他股票吗？ }
+    validations: { required: true }
+  - type: textarea
+    id: report
+    attributes: { label: 检验报告, description: 在结论页点“导出报告”，把全文粘贴到这里。请附完整报告，以便其他用户核对。 }
+    validations: { required: true }
+  - type: textarea
+    id: thoughts
+    attributes: { label: 结果说明 }
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: 发布前确认
+      options:
+        - { label: 没有包含 Key、账户、持仓或未授权的行情数据, required: true }
+        - { label: 不是荐股，也没有承诺收益, required: true }

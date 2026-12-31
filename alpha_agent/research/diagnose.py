@@ -13,14 +13,14 @@ STATUS = {
 # The first failed check in this order is reported as the main cause.
 CAUSES = {
     "direction": "方向和假设相反。",
-    "strength": "排序能力太弱。",
-    "significance": "这样的强度靠运气也可能出现。",
-    "increment": "合并条件并没有比单个条件多出信息。",
-    "redundancy": "和已经通过的因子几乎是同一个东西。",
+    "strength": "RankIC 未达到最低强度。",
+    "significance": "结果不能排除偶然因素。",
+    "increment": "组合条件未提供额外信息。",
+    "redundancy": "与已通过的因子高度相关。",
     "complexity": "公式过于复杂，难以解释，也容易过拟合。",
-    "out_sample": "样本内成立，换到没用过的时间段就不成立。",
-    "sample": "标的或天数太少，无论数字好坏都不能下结论。",
-    "out_sample_size": "样本外天数不够。",
+    "out_sample": "样本内检查通过，样本外检验未达到标准。",
+    "sample": "标的数量或交易日数未达到最低标准，无法得出结论。",
+    "out_sample_size": "样本外交易日数不足。",
 }
 
 
@@ -43,7 +43,7 @@ def reason(result: dict) -> str:
     if result["status"] in ("illegal", "compute_failed", "error"):
         return result["error"]
     if result["status"] == "control":
-        return "对照项，只用来判断合并条件是否值得，不参与评选。"
+        return "对照项，仅用于判断组合条件的增量，不参与评选。"
     broken = {c["id"]: c for c in result["checks"] if not c["passed"]}
     if not broken:
         return "所有检查均通过，包括样本外。"
@@ -62,15 +62,15 @@ def conclude(record: dict) -> dict:
     if not judged:
         return {"level": "none", "title": "没有得到可评估的候选", "text": "所有候选都在计算之前或计算中被拦下，请看每条的原因。"}
     if count["passed"]:
-        note = {"synthetic": "数据是合成的，这只说明流程能找出植入的规律，不代表真实市场。",
-                "api": "这是真实历史行情上的结果。标的是现在挑的，也没有计入交易成本，不能当作可以赚钱的策略。"}.get(kind, "还需要更大的股票池和交易成本检验。")
+        note = {"synthetic": "数据为合成数据，结果仅说明系统能够识别植入的规律，不代表真实市场。",
+                "api": "结果基于真实历史行情。标的为事后选取，判定未计入交易成本，不能作为可盈利的策略。"}.get(kind, "还需要在更大的股票池中复核，并考虑实际交易条件。")
         rest = judged - count["passed"]
         return {"level": "passed", "title": f"{judged} 个候选中有 {count['passed']} 个通过全部检验",
                 "text": (f"另外 {rest} 个没有通过。" if rest else "") + note}
     if count["insufficient"]:
-        return {"level": "insufficient", "title": "证据不足，不能下结论", "text": "数据规模达不到最低要求。下面的数字只能当作线索，不能当作支持或反对。"}
+        return {"level": "insufficient", "title": "证据不足，不能下结论", "text": "数据规模达不到最低要求。下列数值仅供参考，不能作为支持或反对假设的依据。"}
     return {"level": "failed", "title": "这轮检验不支持这个假设",
-            "text": "没有候选通过全部检验。这不等于证明规律不存在，只说明在这份数据和这套规则下找不到足够证据。"}
+            "text": "没有候选通过全部检验。该结果不能证明规律不存在，仅说明在当前数据和规则下证据不足。"}
 
 
 def suggest(record: dict) -> list[dict]:
@@ -91,21 +91,21 @@ def suggest(record: dict) -> list[dict]:
         return out
     broken = {c["id"] for c in lead["checks"] if not c["passed"]}
     if "sample" in broken:
-        add("data", "换用标的更多的数据", "少于 20 个标的时，一两个就能改变排序结果。可以在“行情接口”里载入至少 20 个代码。")
+        add("data", "检查标的数量和有效天数", "样本过小，少量观测就可能改变结果。可换用内置的 30 只 A 股，或导入覆盖更多标的和日期的 CSV。")
     if "direction" in broken and lead["in_sample"]["rank_ic"] is not None:
         other = "higher" if answers["outcome"] == "lower" else "lower"
-        add("flip", f"把“{'跑赢' if other == 'higher' else '跑输'}”作为新假设登记", "不能直接把符号翻过来当作通过。改方向是看过结果后的新假设，会计入尝试次数，门槛随之提高。",
+        add("flip", f"把“{'跑赢' if other == 'higher' else '跑输'}”作为新假设登记", "改方向会留下新记录，但相同公式不重复计数。看过结果才提出的假设，需要另找未看过的数据验证。",
             {"answers": {**answers, "outcome": other}})
     if "increment" in broken and "strength" not in broken:
         weakest = max(lead["in_sample"]["increments"], key=lambda r: r["p"] if r["p"] is not None else 1)
-        add("simplify", f"单独检验“{weakest['without']}”", "合并后没有多出信息，更简单的公式应当优先。",
+        add("simplify", f"单独检验“{weakest['without']}”", "组合条件未提供额外信息，应优先采用更简单的公式。",
             {"formula": lead["controls"][weakest["without"]], "title": weakest["without"]})
     if broken & {"strength", "significance"} and "direction" not in broken:
         back = int(answers.get("lookback") or 5)
         new = 10 if back != 10 else 20
         add("window", f"改用 {new} 日回看期再试一次", "只改一个参数，便于判断差别来自哪里。每多试一次，显著性门槛都会更严。", {"answers": {**answers, "lookback": new}})
     if "out_sample" in broken:
-        add("stop", "先停下，不要继续调参数", "样本外已经打开过。再改窗口去迎合它，就等于把样本外变成了样本内。建议看 RankIC 走势中规律是从哪天开始消失的。")
+        add("stop", "停止调整参数", "样本外检验已经完成。继续根据其结果调整参数，会使样本外失去独立性。建议在 RankIC 走势中查看关系减弱的时间。")
     if lead["status"] == "passed" and record["dataset"]["kind"] == "synthetic":
         add("null", "在“没有规律”的合成市场上重跑", "同一公式在这里应当不通过。如果也通过，说明检验太松。", {"dataset": "null"})
         add("break", "在“规律中途消失”的合成市场上重跑", "看样本外检验能否拦下已经失效的规律。", {"dataset": "break"})

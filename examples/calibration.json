@@ -1,5 +1,5 @@
 {
-  "engine": "0.2.0",
+  "engine": "0.4.0",
   "seeds": [
     2000,
     2099
@@ -16,7 +16,8 @@
     "min_days_in": 60,
     "min_days_out": 40,
     "max_correlation": 0.7,
-    "max_complexity": 14
+    "max_complexity": 14,
+    "cost": 0.001
   },
   "single": {
     "stall": {

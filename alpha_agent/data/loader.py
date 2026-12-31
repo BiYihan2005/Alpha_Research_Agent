@@ -43,6 +43,7 @@ def build_panel(df: pd.DataFrame) -> pd.DataFrame:
     df = df.reindex(grid)
     if "industry" in df:
         df["industry"] = df.groupby(level="asset")["industry"].transform(lambda s: s.ffill())
+    df = df.astype({c: float for c in df.columns if pd.api.types.is_integer_dtype(df[c])})  # Counts, such as posts.
     previous = df.groupby(level="asset")["close"].shift(1)
     df["return"] = df["close"] / previous - 1
     return df.replace([np.inf, -np.inf], np.nan)
@@ -57,11 +58,13 @@ def load_ohlcv_csv(source: str | Path | pd.DataFrame, date_col: str = "date", as
     return build_panel(raw)
 
 
-def forward_return(panel: pd.DataFrame, horizon: int) -> pd.Series:
+def forward_return(panel: pd.DataFrame, horizon: int, skip: int = 0) -> pd.Series:
     """Return from the next open to the open ``horizon`` days later.
+
+    ``skip`` leaves out the first days: ``horizon=20, skip=5`` is the return of days 6 to 20.
 
     A signal computed from today's close cannot be traded at that same close, so
     entry is the following open.
     """
     by_asset = panel.groupby(level="asset")["open"]
-    return by_asset.shift(-1 - horizon) / by_asset.shift(-1) - 1
+    return by_asset.shift(-1 - horizon) / by_asset.shift(-1 - skip) - 1

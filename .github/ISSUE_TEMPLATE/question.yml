@@ -1,0 +1,15 @@
+name: 提问
+description: 咨询概念、报错或配置问题
+title: "[提问] "
+body:
+  - type: textarea
+    id: doing
+    attributes: { label: 操作步骤, placeholder: 在“提出假设”步骤中选择了……，然后点击了…… }
+    validations: { required: true }
+  - type: textarea
+    id: saw
+    attributes: { label: 页面提示, description: 请粘贴提示文字或上传截图，并遮盖 Key。 }
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes: { label: 使用版本, options: [在线版, 本机版, 不确定] }

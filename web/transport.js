@@ -4,7 +4,8 @@
 //   snapshot stored records made by the engine at build time (read only)
 
 let mode = null;
-let snapshot = null;
+let snapshot = { history: { runs: [] }, runs: {}, reports: {}, quotes: [] };
+let restoreHistory = false;
 let worker = null;
 let booting = null;
 let onState = () => {};
@@ -14,44 +15,76 @@ let sequence = 0;
 export const transport = {
   async connect(listener) {
     onState = listener;
-    // scripts/build_site.py marks the static build. Everything else is served by scripts/serve.py.
-    if (!document.documentElement.hasAttribute("data-static")) {
-      mode = "server";
+    mode = document.documentElement.hasAttribute("data-static") ? "snapshot" : "server";
+    try {
+      const response = await fetch("data/snapshot.json");
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!data.status || !data.runs || !data.reports || !Array.isArray(data.history?.runs)) throw new Error("示例格式错误");
+      snapshot = data;
+    } catch (error) {
+      // A failed example build must not stop the local workbench.
+      console.warn("预计算示例不可用", error);
+      snapshot = { history: { runs: [] }, runs: {}, reports: {}, quotes: [] };
+    }
+    if (mode === "server") {
       return onState({ mode, text: "计算位置：本机 Python 后端" });
     }
-    snapshot = await (await fetch("data/snapshot.json")).json();
-    mode = "snapshot";
-    onState({ mode, text: "当前显示预计算示例。开始检验时会在浏览器里启动 Python 引擎。" });
+    restoreHistory = await hasSavedMemory();
+    onState({ mode, text: snapshot.status ? "当前显示预计算示例。开始检验时会在浏览器里启动 Python 引擎。" : "预计算示例不可用，正在启动浏览器引擎。" });
   },
 
   get mode() { return mode; },
+  get catalog() { return snapshot; },
 
   async call(method, params = {}) {
+    // The catalogue is read-only. Never insert its runs into the user's trial history.
+    const id = params.run_id;
+    if (method === "get" && Object.hasOwn(snapshot.runs, id)) return { ...snapshot.runs[id], stored: true };
+    if (method === "report" && Object.hasOwn(snapshot.reports, id)) return { ...snapshot.reports[id], stored: true };
+    let reply;
     if (mode === "server") {
-      const reply = await fetch("api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method, params }) });
-      return reply.json();
-    }
-    if (mode === "snapshot") {
-      const stored = fromSnapshot(method, params);
-      if (stored) return stored;
-      try { await boot(); } catch (error) {
-        return { error: `浏览器引擎没有启动成功（${error.message}）。预计算示例仍可查看；要重新计算，请按代码仓库的说明在本机运行。` };
+      const response = await fetch("api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method, params }) });
+      reply = await response.json();
+    } else {
+      if (mode === "snapshot") {
+        if (method === "status" && snapshot.status) return snapshot.status;
+        if (method === "history" && !restoreHistory) return historyWithExamples([]);
+        try { await boot(); } catch (error) {
+          if (method === "history") return historyWithExamples([]);
+          return { error: `浏览器引擎没有启动成功（${error.message}）。请检查网络，或按仓库说明使用本机版。` };
+        }
       }
+      reply = await ask(method, params);
     }
-    const reply = await ask(method, params);
-    // Stored examples stay readable next to runs made in this browser.
-    if (method === "history" && !reply.error) return { runs: [...reply.runs, ...snapshot.history.runs.map((r) => ({ ...r, stored: true }))] };
-    if (reply.error && ["get", "report"].includes(method)) return fromSnapshot(method, params) || reply;
-    return reply;
+    return method === "history" && !reply.error ? historyWithExamples(reply.runs) : reply;
   },
 };
 
-function fromSnapshot(method, params) {
-  if (method === "status") return snapshot.status;
-  if (method === "history") return { runs: snapshot.history.runs.map((r) => ({ ...r, stored: true })) };
-  if (method === "get" && snapshot.runs[params.run_id]) return { ...snapshot.runs[params.run_id], stored: true };
-  if (method === "report" && snapshot.reports[params.run_id]) return snapshot.reports[params.run_id];
-  return null;
+function historyWithExamples(personal) {
+  return { runs: [...personal, ...snapshot.history.runs.map((row) => ({ ...row, stored: true }))] };
+}
+
+// Only launch the worker to read history when a previous visit saved a database.
+// Check the key, without loading the SQLite bytes into the main browser thread.
+async function hasSavedMemory() {
+  try {
+    if (indexedDB.databases && !(await indexedDB.databases()).some(db => db.name === "alpha-lens")) return false;
+    return await new Promise((resolve) => {
+      const request = indexedDB.open("alpha-lens");
+      request.onupgradeneeded = () => request.transaction.abort(); // Do not create an empty database.
+      request.onerror = request.onblocked = () => resolve(false);
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          const key = db.transaction("files").objectStore("files").getKey("memory");
+          key.onsuccess = () => resolve(key.result !== undefined);
+          key.onerror = () => resolve(false);
+        } catch { resolve(false); }
+        finally { db.close(); }
+      };
+    });
+  } catch { return false; } // Storage may be disabled in private browsing.
 }
 
 function ask(method, params) {

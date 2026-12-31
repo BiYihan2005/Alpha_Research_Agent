@@ -47,8 +47,9 @@ PROVIDERS = {
     },
     "tushare": {
         "label": "Tushare Pro", "market": "A 股", "noun": "股票", "key": True, "browser": False, "per_minute": 50, "days": 1095, "symbols": CHINA,
-        "about": "120 积分即可使用日线接口，每分钟 50 次。", "adjusted": "接口返回未复权价格，已用每日除权昨收价折算为前复权",
-        "docs": "https://tushare.pro/document/2?doc_id=27", "signup": "https://tushare.pro/register", "example": "600519.SH",
+        "about": "日线接口需要 120 积分，每分钟 50 次；指数成分、市值和行业接口需要 2000 积分，每分钟 200 次。", "adjusted": "接口返回未复权价格，已用每日除权昨收价折算为前复权",
+        "docs": "https://tushare.pro/document/2?doc_id=27", "signup": "https://tushare.pro/register", "example": "600519.SH", "max": 600,
+        "indexes": [{"id": "000016.SH", "label": "上证 50", "size": 50}, {"id": "399300.SZ", "label": "沪深 300", "size": 300}, {"id": "000905.SH", "label": "中证 500", "size": 500}],
     },
 }
 MAX_SYMBOLS = 100
@@ -90,8 +91,9 @@ def clean_symbols(provider: str, text: str) -> list[str]:
             raise MarketError("input", f"无法识别代码 {code[:20]}。正确写法例如 {PROVIDERS[provider]['example']}。")
         if code not in found:
             found.append(code)
-    if not 2 <= len(found) <= MAX_SYMBOLS:
-        raise MarketError("input", f"请填写 2 到 {MAX_SYMBOLS} 个代码。至少 20 个才能得到正式结论。")
+    most = PROVIDERS[provider].get("max", MAX_SYMBOLS)
+    if not 2 <= len(found) <= most:
+        raise MarketError("input", f"请填写 2 到 {most} 个代码。至少 20 个才能得到正式结论。")
     return found
 
 
@@ -176,10 +178,9 @@ def fmp(symbol: str, start: date, end: date, key: str) -> list[dict]:
     return [{"date": b["date"], "open": b["adjOpen"], "high": b["adjHigh"], "low": b["adjLow"], "close": b["adjClose"], "volume": b["volume"]} for b in bars]
 
 
-def tushare(symbol: str, start: date, end: date, key: str) -> list[dict]:
-    """POST api_name=daily. Prices are unadjusted; volume is in lots of 100 and amount in thousands."""
-    fields = ["trade_date", "open", "high", "low", "close", "pre_close", "vol", "amount"]
-    body = {"api_name": "daily", "token": key, "params": {"ts_code": symbol, "start_date": f"{start:%Y%m%d}", "end_date": f"{end:%Y%m%d}"}, "fields": ",".join(fields)}
+def tushare_table(api: str, params: dict, fields: list[str], key: str, points: int = 2000) -> list[dict]:
+    """POST one request to Tushare Pro. Every interface shares this format."""
+    body = {"api_name": api, "token": key, "params": params, "fields": ",".join(fields)}
     status, text = net.request("POST", "https://api.tushare.pro", {"Content-Type": "application/json"}, json.dumps(body))
     refuse(status, text)
     reply = decode(text)
@@ -187,11 +188,18 @@ def tushare(symbol: str, start: date, end: date, key: str) -> list[dict]:
     if code == 40101:
         raise MarketError("auth", "Token 无效，请重新填写。")
     if code == 40203:
-        raise MarketError("wait", "达到每分钟次数上限。") if "分钟" in message else MarketError("limit", "积分不足或今天的次数已用完。日线接口需要 120 积分。")
+        raise MarketError("wait", "达到每分钟次数上限。") if "分钟" in message else MarketError("limit", f"积分不足或今天的次数已用完。该接口（{api}）需要 {points} 积分。")
     if code != 0:
         raise MarketError("service", "Tushare 返回错误，请稍后重试。")
     data = reply.get("data") or {}
-    bars = sorted((dict(zip(data.get("fields") or [], item)) for item in data.get("items") or []), key=lambda b: b["trade_date"])
+    return [dict(zip(data.get("fields") or [], item)) for item in data.get("items") or []]
+
+
+def tushare(symbol: str, start: date, end: date, key: str) -> list[dict]:
+    """api_name=daily. Prices are unadjusted; volume is in lots of 100 and amount in thousands."""
+    bars = tushare_table("daily", {"ts_code": symbol, "start_date": f"{start:%Y%m%d}", "end_date": f"{end:%Y%m%d}"},
+                         ["trade_date", "open", "high", "low", "close", "pre_close", "vol", "amount"], key, 120)
+    bars.sort(key=lambda b: b["trade_date"])
     # pre_close already accounts for dividends and splits, so its gap to yesterday's close is the adjustment.
     factor, factors = 1.0, []
     for before, bar in zip([None, *bars], bars):
@@ -204,6 +212,29 @@ def tushare(symbol: str, start: date, end: date, key: str) -> list[dict]:
         rows.append({"date": datetime.strptime(bar["trade_date"], "%Y%m%d").date(), **{c: bar[c] * ratio for c in ("open", "high", "low", "close")},
                      "volume": bar["vol"] * 100 / ratio, "amount": bar["amount"] * 1000, "vwap": bar["amount"] * 10 / bar["vol"] * ratio if bar["vol"] else None})
     return rows
+
+
+def tushare_members(index: str, day: date, key: str) -> tuple[list[str], date]:
+    """api_name=index_weight, published monthly. Members on the last list dated ``day`` or earlier.
+
+    Taking the list from before the period starts keeps later knowledge out of the choice of shares.
+    """
+    rows = tushare_table("index_weight", {"index_code": index, "start_date": f"{day - timedelta(days=62):%Y%m%d}", "end_date": f"{day:%Y%m%d}"}, ["con_code", "trade_date"], key)
+    if not rows:
+        raise MarketError("service", "没有取得该日期之前的指数成分，请将开始日期推后。")
+    latest = max(r["trade_date"] for r in rows)
+    return sorted({r["con_code"] for r in rows if r["trade_date"] == latest}), datetime.strptime(latest, "%Y%m%d").date()
+
+
+def tushare_values(symbol: str, start: date, end: date, key: str) -> pd.Series:
+    """api_name=daily_basic. Total market value of each day, given in units of 10,000 yuan."""
+    rows = tushare_table("daily_basic", {"ts_code": symbol, "start_date": f"{start:%Y%m%d}", "end_date": f"{end:%Y%m%d}"}, ["trade_date", "total_mv"], key)
+    return pd.Series({pd.Timestamp(datetime.strptime(r["trade_date"], "%Y%m%d")): float(r["total_mv"]) * 10_000 for r in rows if r["total_mv"]}, dtype=float)
+
+
+def tushare_industries(listing: str, key: str) -> dict[str, str]:
+    """api_name=stock_basic. The industry each share belongs to today, not at the time."""
+    return {r["ts_code"]: r["industry"] for r in tushare_table("stock_basic", {"list_status": listing}, ["ts_code", "industry"], key) if r["industry"]}
 
 
 ADAPTERS = {"binance": binance, "twelvedata": twelvedata, "massive": massive, "fmp": fmp, "tushare": tushare}
@@ -238,9 +269,16 @@ def fetch(provider: str, symbol: str, start: date, end: date, key: str) -> pd.Da
 class Download:
     """One download, a code at a time, so a page can show progress and respect free limits."""
 
-    def __init__(self, provider: str, key: str, symbols: list[str], start: date, end: date) -> None:
+    def __init__(self, provider: str, key: str, symbols: list[str], start: date, end: date, *, index: str | None = None, extras: bool = False) -> None:
+        """``index`` replaces ``symbols`` by the members of an index. ``extras`` adds market value and industry (Tushare only)."""
         self.provider, self.symbols, self.start, self.end = provider, symbols, start, end
         self._key = key
+        self.index = next((i for i in PROVIDERS[provider].get("indexes", []) if i["id"] == index), None)
+        self.extras, self.listed, self.industry, self.lacking = extras, None, {}, ""
+        # What must be known before the first code. Accounts that may ask for these also get 200 requests a minute;
+        # two are kept free, because one code can take two requests.
+        self.tasks = (["members"] if index else []) + (["L", "D", "P"] if extras else [])
+        self.limit = 198 if index or extras else PROVIDERS[provider]["per_minute"]
         self.position, self.retries = 0, 0
         self.frames: list[pd.DataFrame] = []
         self.failed: list[dict] = []
@@ -251,18 +289,66 @@ class Download:
     def pause(self) -> float:
         """Seconds to wait before the next request fits the free plan."""
         recent = [t for t in self.sent if time.monotonic() - t < 61]
-        limit = PROVIDERS[self.provider]["per_minute"]
-        return max(61 - (time.monotonic() - recent[-limit]), 0) if len(recent) >= limit else 0
+        return max(61 - (time.monotonic() - recent[-self.limit]), 0) if len(recent) >= self.limit else 0
+
+    @property
+    def total(self) -> int:
+        return len(self.symbols) or self.index["size"]
+
+    @property
+    def current(self) -> str:
+        """What is being fetched, for the progress line."""
+        if self.tasks:
+            return "指数成分" if self.tasks[0] == "members" else "行业分类"
+        return self.symbols[min(self.position, len(self.symbols) - 1)]
+
+    def prepare(self) -> float:
+        """Answer the first open task. Without the points for industry data, prices are still fetched."""
+        self.sent.append(time.monotonic())
+        try:
+            if self.tasks[0] == "members":
+                self.symbols, self.listed = tushare_members(self.index["id"], self.start, self._key)
+            else:
+                self.industry |= tushare_industries(self.tasks[0], self._key)
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise MarketError("service", "行情服务的返回格式和文档不一致。") from exc
+        except MarketError as exc:
+            if exc.kind in ("wait", "network") and self.retries < 2:
+                self.retries += 1
+                return 61 if exc.kind == "wait" else 5 * self.retries
+            if exc.kind != "limit" or self.tasks[0] == "members":
+                raise
+            self.extras, self.tasks, self.lacking = False, [], "账户积分不足 2000，未取得市值和行业。"
+            self.limit = 198 if self.index else PROVIDERS[self.provider]["per_minute"]
+        else:
+            self.tasks.pop(0)
+        self.retries = 0
+        return 0
+
+    def rows(self, symbol: str) -> pd.DataFrame:
+        frame = fetch(self.provider, symbol, self.start, self.end, self._key)
+        if self.extras:
+            self.sent.append(time.monotonic())
+            try:
+                frame["market_cap"] = frame["date"].map(tushare_values(symbol, self.start, self.end, self._key))
+            except (KeyError, TypeError, AttributeError, ValueError) as exc:
+                if isinstance(exc, MarketError):
+                    raise
+                raise MarketError("service", "行情服务的返回格式和文档不一致。") from exc
+            frame["industry"] = self.industry.get(symbol)
+        return frame
 
     def step(self) -> float:
         """Fetch the next code. Returns seconds to wait first, or 0 when progress was made."""
         wait = self.pause()
         if wait > 0:
             return wait
+        if self.tasks:
+            return self.prepare()
         symbol = self.symbols[self.position]
         self.sent.append(time.monotonic())
         try:
-            self.frames.append(fetch(self.provider, symbol, self.start, self.end, self._key))
+            self.frames.append(self.rows(symbol))
         except MarketError as exc:
             if exc.kind in ("wait", "network") and self.retries < 2:
                 self.retries += 1
@@ -289,7 +375,7 @@ class Download:
 
     @property
     def done(self) -> bool:
-        return self.position >= len(self.symbols)
+        return not self.tasks and self.position >= len(self.symbols)
 
     def result(self) -> tuple[pd.DataFrame, dict]:
         """All rows plus the description every report will carry."""
@@ -298,9 +384,13 @@ class Download:
             raise MarketError("empty", f"没有取得任何数据。{self.failed[0]['symbol']}：{self.failed[0]['why']}")
         raw = pd.concat(self.frames, ignore_index=True)
         skipped = f" 有 {len(self.failed)} 个代码没有取到：{'、'.join(f['symbol'] for f in self.failed[:8])}。" if self.failed else ""
+        noun, count = about["noun"], len(self.frames)
+        pool = f"{self.index['label']} 成分股（{count} 只）" if self.index else f"{count} 个{noun}"
+        caution = (f"股票池为 {self.listed:%Y-%m-%d} 的{self.index['label']}成分股，在区间开始前确定，保留其后调出指数或退市的股票，但不随成分调整更新。" if self.index else
+                   f"代码是现在选的，没有包含已退市的{noun}，结果会偏乐观。")
+        caution += "行业为当前分类，并非历史时点的分类。" if self.extras else self.lacking
         return raw, {
-            "name": f"真实行情：{about['label']}，{len(self.frames)} 个{about['noun']}", "kind": "api", "noun": about["noun"],
+            "name": f"真实行情：{about['label']}，{pool}", "kind": "api", "noun": noun,
             "about": f"{raw['date'].min():%Y-%m-%d} 至 {raw['date'].max():%Y-%m-%d} 的日线，{today():%Y-%m-%d} 取自 {about['label']}。{about['adjusted']}。{skipped}".strip(),
-            "caution": f"代码是现在选的，没有包含已退市的{about['noun']}，结果会偏乐观。没有计入交易成本。",
-            "source": f"{about['label']}（{about['docs']}）",
+            "caution": caution, "source": f"{about['label']}（{about['docs']}）",
         }
