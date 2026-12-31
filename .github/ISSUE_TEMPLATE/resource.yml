@@ -1,0 +1,19 @@
+name: 推荐资料
+description: 推荐书籍、播客或文章
+title: "[推荐资料] "
+body:
+  - type: input
+    id: name
+    attributes: { label: 名称与作者 }
+    validations: { required: true }
+  - type: input
+    id: link
+    attributes: { label: 链接, description: 请提供正版或官方页面链接。 }
+  - type: dropdown
+    id: level
+    attributes: { label: 适合阶段, options: [零基础, 具备编程基础, 从事研究] }
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes: { label: 推荐理由, description: 请说明主要内容和适用读者。含课程推广或荐股内容的帖子将被关闭。 }
+    validations: { required: true }
