@@ -94,6 +94,10 @@ def ts_std_dev(x: pd.Series, n: int) -> pd.Series:
     return ts_std(x, n)
 
 
+def ts_median(x: pd.Series, n: int) -> pd.Series:
+    return _by_asset(_clean(x)).rolling(int(n), min_periods=_min_periods(n)).median().droplevel(0)
+
+
 def ts_min(x: pd.Series, n: int) -> pd.Series:
     return _by_asset(_clean(x)).rolling(int(n), min_periods=_min_periods(n)).min().droplevel(0)
 

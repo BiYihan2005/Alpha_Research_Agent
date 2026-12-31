@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
@@ -14,7 +15,7 @@ from alpha_agent.dsl.validator import FormulaError, literal_number, parse_formul
 
 def evaluate_formula(formula: str, data: pd.DataFrame) -> pd.Series:
     """Evaluate a formula on a ``MultiIndex(date, asset)`` panel."""
-    tree, checker = parse_formula(formula)
+    tree, checker = parse_formula(formula, () if data is None else data.columns)
     missing = checker.variables - set(data.columns)
     if missing:
         raise FormulaError("missing_column", f"当前数据缺少字段：{'、'.join(sorted(missing))}。")
@@ -50,13 +51,13 @@ def evaluate_formula(formula: str, data: pd.DataFrame) -> pd.Series:
     return result.astype(float).replace([np.inf, -np.inf], np.nan).reindex(data.index)
 
 
-def canonical_formula(formula: str) -> str:
+def canonical_formula(formula: str, extra: Iterable[str] = ()) -> str:
     """Spelling-independent form used to recognise a formula that was already tested.
 
     Aliases are resolved, spacing is dropped, and operands of ``+`` and ``*`` are
     sorted, so ``a*b`` and ``b * a`` count as one hypothesis.
     """
-    tree, _ = parse_formula(formula)
+    tree, _ = parse_formula(formula, extra)
 
     def flatten(node: ast.AST, kind: type) -> list[str]:
         if isinstance(node, ast.BinOp) and isinstance(node.op, kind):
