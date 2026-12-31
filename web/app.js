@@ -144,7 +144,7 @@ function marketDialog() {
     const problem = failure(), progress = el("div", { class: "progress", role: "status", hidden: true });
     if (online && !m.browser) {
       return body.replaceChildren(el("p", { class: "hint" }, `${m.label} 不允许网页直接访问，所以在线版用不了。把项目下载到电脑运行，就可以在这里填写 Token。`),
-        el("p", {}, outside("https://github.com/BiYihan2005/Alpha_Research_Agent#三分钟跑起来", "本机运行方法"), "　", outside(m.docs, "接口文档")));
+        el("p", {}, outside("https://github.com/BiYihan2005/AlphaLens#三分钟跑起来", "本机运行方法"), "　", outside(m.docs, "接口文档")));
     }
     const key = el("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: m.connected ? "已保存在内存中，留空则继续使用" : m.id === "tushare" ? "粘贴你的 Token" : "粘贴你的 API Key" });
     const symbols = el("textarea", { rows: 4, class: "mono", spellcheck: "false" }, m.symbols.join(" "));

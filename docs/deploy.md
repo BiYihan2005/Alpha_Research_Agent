@@ -42,7 +42,7 @@ worker-src 'self'
 
 在线演示由 [`pages.yml`](../.github/workflows/pages.yml) 发布：每次更新 `main` 时先跑测试，再构建并发布 `dist/`。
 
-首次使用需要在仓库里手动打开一次：**Settings → Pages → Source → GitHub Actions**。之后地址是 <https://biyihan2005.github.io/Alpha_Research_Agent/>。
+首次使用需要在仓库里手动打开一次：**Settings → Pages → Source → GitHub Actions**。之后地址是 <https://biyihan2005.github.io/AlphaLens/>。
 
 发布后请确认两件事：首页能看到标为“预计算示例”的结果；点“生成研究方案”后，右上角显示“计算位置：你的浏览器”。
 
