@@ -108,3 +108,51 @@ def test_useless_values_are_a_compute_failure(markets, formula, kind):
     with pytest.raises(ComputeError) as caught:
         compute_factor(formula, markets["null"])
     assert caught.value.kind == kind
+
+
+def test_cost_is_charged_for_the_share_that_changes():
+    # Two groups of two. After one day the favoured pair is replaced completely, after two it is back.
+    factor = np.array([[1.0, 2, 3, 4], [4, 3, 2, 1], [1, 2, 3, 4], [4, 3, 2, 1]])
+    label = np.where(factor > 2, 0.03, 0.01)
+    assert m.top_group_turnover(factor, 2) == 1 and m.top_group_turnover(factor, 2, lag=2) == 0
+
+    class Two:
+        groups, holding, cost = 2, 1, 0.001
+
+    found = protocol.after_cost(factor, label, slice(0, 4), 1, Two)
+    assert found["gross"] == pytest.approx(0.01) and found["net"] == pytest.approx(0.008) and found["break_even"] == pytest.approx(0.005)
+    # Expecting high scores to lag means favouring the lowest scores.
+    assert protocol.after_cost(factor, label, slice(0, 4), -1, Two)["gross"] == pytest.approx(-0.01)
+
+
+def test_descriptions_stay_inside_what_was_opened(markets):
+    closed = evaluate(JOINT, markets["null"], -1, EvalSpec())
+    assert closed["out_sample"] is None and closed["after_cost"]["out_sample"] is None
+    assert not any(q["outside"] for q in closed["quarters"])
+    opened = evaluate(JOINT, markets["stall"], -1, EvalSpec())
+    assert opened["after_cost"]["out_sample"] and any(q["outside"] for q in opened["quarters"])
+    assert [d["horizon"] for d in opened["decay"]] == [1, 5, 10, 20]
+    assert next(d for d in opened["decay"] if d["horizon"] == 5)["rank_ic"] == pytest.approx(opened["in_sample"]["rank_ic"])
+
+
+def test_decay_never_uses_out_of_sample_prices(markets):
+    panel = markets["stall"].copy()
+    dates = panel.index.levels[0]
+    before = evaluate(JOINT, panel, -1, EvalSpec())["decay"]
+    late = panel.index.get_level_values("date") >= dates[int(len(dates) * 0.6)]
+    panel.loc[late, ["open", "high", "low", "close"]] *= np.random.default_rng(1).uniform(0.5, 2, (int(late.sum()), 1))
+    after = evaluate(JOINT, panel, -1, EvalSpec())["decay"]
+    assert [d["rank_ic"] for d in before] == pytest.approx([d["rank_ic"] for d in after])
+
+
+def test_controls_never_open_the_held_out_days(service, run):
+    # A control can pass every in-sample check. Its daily chart must still stop at the boundary.
+    plan = service.call("plan", {"question": "放量但涨不动的股票，未来 5 日会跑输吗？", "dataset": "stall"})
+    joint = next(c for c in plan["candidates"] if c["role"] == "candidate")
+    plan["candidates"] = [{**joint, "role": "control", "controls": {}}]
+    record = service.call("start", {"plan": plan})
+    record = service.call("step", {"run_id": record["run_id"]})
+    row = record["results"][0]
+    assert row["status"] == "control" and row["out_sample"] is None and row["checks"] == []
+    assert len(row["daily_rank_ic"]) <= len(record["dates"]) * 0.6
+    assert not any(q["outside"] for q in row["quarters"]) and row["after_cost"]["out_sample"] is None

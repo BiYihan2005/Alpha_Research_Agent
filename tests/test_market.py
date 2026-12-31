@@ -230,3 +230,79 @@ def test_words_fit_the_market(web, monkeypatch):
     finish(service, {"provider": "binance", "symbols": "BTC ETH", "start": "2026-01-01", "end": "2026-12-01"})
     plan = service.call("plan", {"question": "跌多了会涨回来吗", "dataset": "api-binance"})
     assert "币种" in plan["hypothesis"]["statement"] and "股票" not in json.dumps([plan["hypothesis"], plan["choices"], plan["candidates"]], ensure_ascii=False)
+
+
+# -- index members, market value and industry ---------------------------------
+def pro(url, body, *, points=2000, members=24):
+    """Tushare Pro with made-up prices. Codes change between the two published member lists."""
+    ask = json.loads(body)
+    name, params = ask["api_name"], ask["params"]
+    if points < 2000 and name != "daily":
+        return 200, {"code": 40203, "msg": "抱歉，您没有接口访问权限", "data": None}
+    days = [f"{d:%Y%m%d}" for d in pd.bdate_range("2026-01-01", periods=250)]
+    if name == "index_weight":
+        rows = [[f"{600000 + i}.SH", "20251128"] for i in range(members)] + [[f"{600001 + i}.SH", "20251231"] for i in range(members)]
+    elif name == "stock_basic":
+        rows = [[f"{600000 + i}.SH", "银行" if i % 2 else "钢铁"] for i in range(40)] if params["list_status"] == "L" else []
+    elif name == "daily_basic":
+        rows = [[d, 100.0 + int(params["ts_code"][:6]) % 7] for d in days]
+    else:
+        close = 10 * (1 + __import__("numpy").random.default_rng(int(params["ts_code"][:6])).normal(0, 0.02, len(days))).cumprod()
+        full = dict(zip(["trade_date", "open", "high", "low", "close", "pre_close", "vol", "amount"], range(8)))
+        assert set(ask["fields"].split(",")) == set(full)
+        rows = [[d, c, c, c, c, p, 100.0, c * 10] for d, c, p in zip(days, close, [10.0, *close[:-1]])]
+    return 200, {"code": 0, "msg": "", "data": {"fields": ask["fields"].split(","), "items": rows}}
+
+
+def download(service, **more):
+    reply = service.call("market_start", {"provider": "tushare", "api_key": KEY, "start": "2026-01-01", "end": "2026-12-29", **more})
+    while reply.get("status") == "running":
+        reply = service.call("market_step")
+    return reply
+
+
+def test_index_members_are_those_known_before_the_period(web):
+    web.reply = pro
+    service = ResearchService(ExperimentStore(":memory:"))
+    reply = download(service, index="399300.SZ", extras=True)
+    ask = json.loads(web.sent[0][3])
+    assert ask["api_name"] == "index_weight" and ask["params"] == {"index_code": "399300.SZ", "start_date": "20251031", "end_date": "20260101"}
+    assert reply["status"] == "done" and reply["total"] == 24
+    data = service.load("api-tushare")
+    assert data.assets[0] == "600001.SH" and data.assets[-1] == "600024.SH"  # The list of 31 December, not the older one.
+    assert set(data.panel["industry"]) == {"银行", "钢铁"} and data.panel["market_cap"].min() >= 1_000_000  # Units of 10,000 yuan.
+    assert "2025-12-31" in data.info["caution"] and "沪深 300" in data.info["name"] and "当前分类" in data.info["caution"]
+    assert KEY not in json.dumps(service.call("dataset", {"dataset": "api-tushare"}), ensure_ascii=False)
+    head = service.call("export", {"dataset": "api-tushare"})["csv"].partition("\n")[0]
+    assert head.endswith("market_cap,industry")
+    plan = service.call("plan", {"question": "跌幅较大的股票，未来 5 日会跑赢吗？", "dataset": "api-tushare"})
+    assert [o["value"] for o in plan["choices"][-1]["options"]] == ["none", "industry", "size", "both"]
+
+
+def test_without_the_points_prices_still_arrive(web):
+    web.reply = lambda url, body: pro(url, body, points=120)
+    service = ResearchService(ExperimentStore(":memory:"))
+    reply = download(service, symbols=" ".join(str(600000 + i) for i in range(24)), extras=True)
+    assert reply["status"] == "done" and "积分不足" in service.load("api-tushare").info["caution"]
+    assert "2000 积分" in download(service, index="399300.SZ")["error"]
+
+
+def test_rate_follows_what_the_account_must_have(web, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(market.time, "monotonic", lambda: clock[0])
+    web.reply = lambda url, body: pro(url, body, members=300)
+    job = market.Download("tushare", KEY, [], date(2026, 1, 1), date(2026, 12, 29), index="399300.SZ", extras=True)
+    assert job.total == 300 and job.current == "指数成分"
+    while job.step() == 0:
+        clock[0] += 0.01
+    assert 190 <= len(web.sent) <= 200
+    plain = market.Download("tushare", KEY, ["600000.SH"], date(2026, 1, 1), date(2026, 12, 29))
+    assert plain.limit == 50
+
+
+def test_index_is_only_offered_where_it_exists(web):
+    service = ResearchService(ExperimentStore(":memory:"))
+    ask = {"api_key": KEY, "start": "2026-01-01", "end": "2026-12-29"}
+    assert "error" in service.call("market_start", {**ask, "provider": "tushare", "index": "x"})
+    assert "error" in service.call("market_start", {**ask, "provider": "massive", "index": "399300.SZ"})
+    assert not web.sent
