@@ -4,7 +4,7 @@
 
 > *Alpha Lens turns a market idea into a formula, tests it under rules fixed in advance, and keeps a record of why it passed or failed. The language model may propose; only deterministic Python code decides. The interface and docs are in Chinese.*
 
-[在线演示](https://biyihan2005.github.io/Alpha_Research_Agent/) · [检验方法](docs/method.md) · [行情接口](docs/data-sources.md) · [架构](docs/architecture.md) · [对旧版本的审计](docs/audit.md) · [部署](docs/deploy.md)
+[在线演示](https://biyihan2005.github.io/AlphaLens/) · [检验方法](docs/method.md) · [行情接口](docs/data-sources.md) · [架构](docs/architecture.md) · [对旧版本的审计](docs/audit.md) · [部署](docs/deploy.md)
 
 ![工作台：每个公式停在哪一步、关键数字和逐项检查](docs/images/workbench.png)
 
@@ -28,8 +28,8 @@
 需要 Python 3.10 以上。不需要 API Key，也不需要联网。
 
 ```bash
-git clone https://github.com/BiYihan2005/Alpha_Research_Agent.git
-cd Alpha_Research_Agent
+git clone https://github.com/BiYihan2005/AlphaLens.git
+cd AlphaLens
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python scripts/serve.py
