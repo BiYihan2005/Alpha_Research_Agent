@@ -90,7 +90,7 @@ def test_pair_from_confirmed_plan_or_completed_run(service, pair_js, origin, out
         record = service.call("get", {"run_id": finished["run_id"]})
         runs.append(record)
         assert record["dataset"]["id"] == item["dataset"]
-        assert record["answers"] == answers and record["spec"]["horizon"] == horizon
+        assert record["answers"] == {**answers, "neutral": "none"} and record["spec"]["horizon"] == horizon
         assert candidates(record["results"]) == candidates(plan["candidates"])
         assert all(r["direction"] == (1 if outcome == "higher" else -1) for r in record["results"])
         assert all("reused_from" not in r for r in record["results"])
