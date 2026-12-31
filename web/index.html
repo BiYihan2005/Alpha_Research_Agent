@@ -3,56 +3,82 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
-<title>Alpha Lens · 量化假设检验工作台</title>
-<meta name="description" content="把一个市场想法写成公式，用固定规则检验，并记录它为什么通过或没通过。">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>AlphaLens · 用历史数据检验选股假设</title>
+<meta name="description" content="面向量化初学者的因子检验工具。使用历史行情检验选股假设，完成样本内与样本外检验，无需编写代码。">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="overview.css">
+<link rel="stylesheet" href="learn.css">
+<link rel="stylesheet" href="explain.css">
 </head>
 <body>
-<a class="skip" href="#ask">跳到主要内容</a>
-<header class="top">
-  <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><div><strong>Alpha Lens</strong><span>量化假设检验工作台</span></div></div>
-  <div id="runtime" class="runtime" role="status"></div>
+<a class="skip" href="#content">跳到主要内容</a>
+<header class="header">
+  <div class="mast">
+    <a class="wordmark" href="#home"><img src="icon.svg" alt="" width="32" height="32">AlphaLens</a>
+    <nav aria-label="主导航" id="nav">
+      <a href="#home">首页</a><a href="#lab">检验</a><a href="#data">数据与接口</a><a href="#learn">学习与社区</a><a href="#book">我的实验</a>
+    </nav>
+    <button id="theme" type="button" aria-label="切换外观"></button>
+    <button id="menu" type="button" aria-label="打开导航" aria-expanded="false" aria-controls="nav"></button>
+  </div>
 </header>
-<div class="shell">
-  <main>
-    <section id="connections" class="connections" aria-label="接口设置"></section>
-    <section id="ask" class="panel" aria-labelledby="ask-title">
-      <h1 id="ask-title">先说清楚，再去检验</h1>
-      <p class="lede">写下一个市场想法。系统把它变成公式，用固定规则检验，并告诉你它停在哪一步、为什么。</p>
-      <form id="ask-form">
-        <label for="question" class="sr">研究问题</label>
-        <textarea id="question" rows="2" maxlength="300" placeholder="例如：放量但涨不动的股票，未来 5 日会跑输吗？"></textarea>
-        <div id="examples" class="chips" aria-label="示例问题"></div>
-        <div class="ask-row">
-          <label>数据<select id="dataset"></select></label>
-          <label>候选来源<select id="source"></select></label>
-          <div class="ask-actions">
-            <button type="button" id="voice" class="quiet" hidden>语音输入</button>
-            <button type="submit" class="primary">生成研究方案</button>
-          </div>
-        </div>
-        <p id="ask-note" class="note"></p>
-      </form>
-      <details id="from-chart"><summary>从行情图里圈一段来提问</summary><div id="chart-picker"></div></details>
-      <details id="own-data"><summary>没有接口？用自己的 CSV</summary>
-        <p class="note">需要 date、asset、open、high、low、close、volume 七列。文件只在这台设备上读取，不会上传。</p>
-        <label class="file">选择文件<input type="file" id="csv" accept=".csv,text/csv"></label>
-      </details>
-      <div id="ask-progress" class="progress" role="status" hidden></div>
-      <div id="ask-error" class="alert" role="alert" hidden></div>
-    </section>
-    <section id="plan" class="panel" aria-labelledby="plan-title" hidden></section>
-    <section id="result" class="panel" aria-labelledby="result-title" hidden></section>
-  </main>
-  <aside aria-labelledby="history-title">
-    <div class="aside-head"><h2 id="history-title">实验记录</h2><button id="compare" class="quiet" disabled>对比所选</button></div>
-    <p class="note">失败的实验也会保留。勾选两条可以对比。</p>
-    <ol id="history"></ol>
-  </aside>
+<main id="content" tabindex="-1">
+<p id="loading" class="wrap" role="status">正在加载示例…</p>
+<div id="home-view" hidden></div>
+<div id="guide-view" class="wrap interior" hidden></div>
+<div id="ideas-view" class="wrap interior" hidden></div>
+<div id="learn-view" class="wrap interior" hidden></div>
+<div id="about-view" class="wrap interior" hidden></div>
+<div id="book-view" class="wrap interior" hidden></div>
+<div id="data-view" class="wrap interior" hidden>
+  <div class="intro"><h1>数据与接口</h1><p>接入自有的 AI 模型与行情接口，或导入本地数据。API Key 仅发送至所选服务商，不写入文件，也不会公开。</p></div>
+  <section id="connections" aria-label="接口与导入"></section>
+  <div id="data-error" class="alert" role="alert" hidden></div>
+  <h2 class="part-title">可用数据</h2>
+  <div id="data-cards" class="data-cards"></div>
+  <details class="practice"><summary>练习用合成数据</summary><div id="practice-cards" class="data-cards"></div></details>
 </div>
-<footer>仅用于研究流程与历史对照，不构成投资建议。不连接券商，也不提供实时行情。<a href="https://github.com/BiYihan2005/AlphaLens" rel="noopener">代码与方法说明</a></footer>
+<div class="wrap lab" id="lab-view" hidden>
+  <ol class="stepper" id="stepper" aria-label="检验进度"><li><span>1</span>提出假设</li><li><span>2</span>确认方案</li><li><span>3</span>查看结论</li></ol>
+  <section id="ask" class="panel" aria-labelledby="ask-title">
+    <div class="section-head"><h1 id="ask-title">提出检验假设</h1><a href="#guide">查看示例讲解</a></div>
+    <form id="ask-form">
+      <div class="switch" role="group" aria-label="选择填写方式"><button type="button" id="by-blank">选择条件</button><button type="button" id="by-hand">自行输入</button><button type="button" id="by-formula">填写公式</button></div>
+      <div id="blank" class="blank"></div>
+      <div id="free" hidden>
+        <label for="question" class="sr">检验假设</label>
+        <textarea id="question" rows="3" maxlength="300" placeholder="例如：过去 5 日放量滞涨的股票，未来 5 日会跑输其他股票吗？"></textarea>
+        <div class="free-foot"><span class="note">请写明观察条件、预测期和预期方向（跑赢或跑输）。</span><button type="button" id="voice" class="plain" hidden>语音输入</button></div>
+      </div>
+      <div id="own" class="form" hidden>
+        <div class="ask-row"><label>因子名称<input type="text" id="own-title" maxlength="40" placeholder="例如：20 日低波动"></label>
+        <label class="wide">因子公式<input type="text" id="own-formula" class="mono" maxlength="400" spellcheck="false" autocomplete="off" placeholder="1 - rank(ts_std_dev(return, 20))"></label></div>
+        <p id="own-fields" class="note"></p>
+        <details><summary>添加控制因子（可选）</summary><p class="note">检验该因子在剔除已知因子后是否仍有信息。每行一个，写作“名称 = 公式”，最多 3 个。</p>
+        <textarea id="own-controls" class="mono" rows="3" spellcheck="false" aria-label="控制因子" placeholder="5 日涨跌 = close / ts_delay(close, 5)"></textarea></details>
+      </div>
+      <div class="ask-row">
+        <label>检验数据<select id="dataset"></select></label>
+        <label>公式来源<select id="source"></select></label>
+      </div>
+      <div class="quick" id="quick"></div>
+      <p id="ask-note" class="note"></p>
+      <div class="ask-actions"><button type="submit" class="primary big">下一步：确认方案</button></div>
+      <details id="from-chart"><summary><span>从走势图选取区间，生成检验假设</span></summary><div id="chart-picker"></div></details>
+    </form>
+  </section>
+  <section id="plan" class="panel" aria-labelledby="plan-title" hidden></section>
+  <section id="result" class="panel" aria-labelledby="result-title" hidden></section>
+  <div id="ask-progress" class="progress" role="status" hidden></div>
+  <div id="ask-error" class="alert" role="alert" hidden></div>
+  <div id="runtime" class="runtime" role="status"></div>
+</div>
+</main>
+<footer><div class="wrap"><p>检验结论仅说明假设在历史数据中是否成立，不代表未来表现，不构成买卖建议。本站仅供研究学习，不提供交易功能。</p><nav aria-label="页脚"><a href="#about">方法与局限</a><a href="#learn/faq">常见问题</a><a href="https://github.com/BiYihan2005/AlphaLens" target="_blank" rel="noopener">GitHub 源码</a></nav></div></footer>
+<div id="toast" role="status" hidden></div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <script type="module" src="app.js"></script>
 </body>

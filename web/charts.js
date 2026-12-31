@@ -21,15 +21,25 @@ function responsive(plot, draw) {
   }).observe(plot);
 }
 
+// Reuse the same display series in the overview and the full report. Never
+// extend it into a period that the engine did not open.
+export function cumulativeTrace(run, row) {
+  const daily = row.daily_rank_ic;
+  let sum = 0;
+  const last = daily.reduce((found, v, i) => v === null ? found : i, -1);
+  return run.dates.map((_, i) => i > last ? null : (sum += daily[i] ?? 0));
+}
+
 // One line over dates, with a tooltip and optional drag selection.
-export function lineChart({ dates, values, format, height = 210, split, zero, label, onSelect, tip }) {
+export function lineChart({ dates, values, reference, format, height = 210, split, zero, label, onSelect, tip, initial, phases = false }) {
   const plot = el("div", { class: `plot${onSelect ? " pick" : ""}` });
   const bubble = el("div", { class: "tip", hidden: true });
-  let range = null;
+  let range = initial ? [dates.indexOf(initial.start), dates.indexOf(initial.end)] : null;
+  if (range?.includes(-1)) range = null;
   let draw;
   responsive(plot, (width) => draw(width));
   draw = (width) => {
-    const known = values.filter((v) => v !== null);
+    const known = [...values, ...(reference ?? [])].filter((v) => v !== null);
     let low = Math.min(...known, ...(zero ? [0] : [])), high = Math.max(...known, ...(zero ? [0] : []));
     const pad = (high - low || 1) * 0.06;
     low -= pad; high += pad;
@@ -43,16 +53,28 @@ export function lineChart({ dates, values, format, height = 210, split, zero, la
     const count = Math.max(2, Math.min(5, Math.floor(width / 120)));
     for (let k = 0; k < count; k++) {
       const i = Math.round((k / (count - 1)) * (dates.length - 1));
+      if (phases) root.append(svg("line", { class:"grid", x1:x(i), x2:x(i), y1:TOP, y2:height-BOTTOM }));
       root.append(text(x(i), height - 5, dates[i].slice(0, 7), k === 0 ? "start" : k === count - 1 ? "end" : "middle"));
     }
-    let path = "", pen = false;
+    let path = "", pen = false, heldOut = "";
     values.forEach((v, i) => {
       if (v === null) { pen = false; return; }
+      if (phases && split && i >= split.index) {
+        if (!heldOut && pen) heldOut = "M" + x(i-1) + " " + y(values[i-1]);
+        heldOut += (heldOut ? "L" : "M") + x(i) + " " + y(v);
+        return;
+      }
       path += `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
       pen = true;
     });
     const brush = svg("rect", { class: "brush", y: TOP, height: height - TOP - BOTTOM, width: 0, x: 0 });
+    if (reference) root.append(svg("path", { class: "line ref", d: "M" + reference.map((v, i) => `${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join("L") }));
     root.append(brush, svg("path", { class: "line", d: path }));
+    if (heldOut) root.append(svg("path", {class:"line held", d:heldOut}));
+    if (phases) {
+      const end = values.findLastIndex(v=>v!==null);
+      if (end >= 0) root.append(svg("circle", {cx:x(end), cy:y(values[end]), r:4.5, class:heldOut?"last held":"last"}));
+    }
     if (split) {
       const sx = x(split.index), right = sx > width * 0.7;
       root.append(svg("line", { class: "split", x1: sx, x2: sx, y1: 2, y2: height - BOTTOM }), text(sx + (right ? -4 : 4), 11, split.text, right ? "end" : "start"));
