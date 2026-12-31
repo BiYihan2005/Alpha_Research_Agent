@@ -9,5 +9,6 @@ FIELDS = {
 }
 
 
-def describe(names: list[str]) -> list[dict]:
-    return [{"name": n, "about": FIELDS[n][0], "point_in_time": FIELDS[n][1]} for n in names if n in FIELDS]
+def describe(names: list[str], extra: dict[str, str]) -> list[dict]:
+    known = FIELDS | {n: (f"{label}；附加字段", True) for n, label in extra.items()}
+    return [{"name": n, "about": known[n][0], "point_in_time": known[n][1]} for n in names if n in known]
