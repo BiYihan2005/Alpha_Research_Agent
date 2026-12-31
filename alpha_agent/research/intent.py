@@ -53,6 +53,10 @@ def parse_question(question: str) -> dict:
     text = re.sub(r"(.)不\1", r"\1", normalise(question))
     ahead = re.search(r"(?:未来|之后|随后|接下来|后续|往后|后面|后)的?(\d+)个?(?:交易)?([日天周])", text)
     horizon = int(ahead.group(1)) * (5 if ahead.group(2) == "周" else 1) if ahead else None
+    window = re.search(r"第?(\d+)(?:个?(?:交易)?日)?[至到~—–-]第?(\d+)个?(?:交易)?日", text)
+    if window:  # "第 6 至 20 日" leaves out the first days, "第 1 至 5 日" does not.
+        first_day, last_day = int(window.group(1)), int(window.group(2))
+        horizon = last_day if first_day == 1 else f"{first_day}-{last_day}"
     if horizon is None:
         horizon = 5 if re.search(r"下周|未来一周", text) else 1 if re.search(r"第2天|次日|明天", text) else None
 

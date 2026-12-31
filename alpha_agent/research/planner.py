@@ -34,21 +34,35 @@ def choice(key: str, question: str, why: str, options: list[tuple], selected, re
             "options": [{"value": v, "label": label} for v, label in options]}
 
 
-def manual_plan(question: str, answers: dict, formula: str, title: str | None = None) -> dict:
+PERIODS = [(1, "1 日"), (5, "5 日"), (10, "10 日"), (20, "20 日"), ("6-20", "第 6–20 日")]
+
+
+def period(value) -> tuple[int, int, str]:
+    """A choice to (days left out, last day, wording)."""
+    if value not in dict(PERIODS):
+        raise PlanError(f"预测期 {str(value)[:12]} 日暂不支持。请选择 1、5、10、20 个交易日，或第 6–20 个交易日。")
+    if value == "6-20":
+        return 5, 20, "第 6–20 个交易日"
+    return 0, value, f" {value} 个交易日"
+
+
+def manual_plan(question: str, answers: dict, formula: str, title: str | None = None, *, logic: str = "", controls: dict | None = None,
+                mechanism: str = "") -> dict:
     """The user supplies the formula. Direction still has to be declared first."""
-    outcome, horizon = answers.get("outcome"), int(answers.get("horizon") or parse_question(question)["horizon"] or 5)
+    outcome, selected = answers.get("outcome"), answers.get("horizon") or parse_question(question)["horizon"] or 5
+    skip, horizon, span = period(selected)
     result = {"higher": "跑赢", "lower": "跑输"}.get(outcome)
     plan = {
         "status": "ready" if outcome else "needs_input", "source": "用户填写", "question": question, "intent": {"horizon": horizon}, "notes": [],
         "choices": [choice("outcome", "公式数值越高的股票，你预期之后表现如何？", "方向必须在看到结果之前确定。", [("lower", "跑输"), ("higher", "跑赢")], outcome, required=True),
-                    choice("horizon", "看之后多少个交易日？", "从次日开盘算起。", [(1, "1 日"), (5, "5 日"), (10, "10 日"), (20, "20 日")], horizon)],
-        "hypothesis": None, "candidates": [], "horizon": horizon,
+                    choice("horizon", "看之后多少个交易日？", "从次日开盘算起。", PERIODS, selected)],
+        "hypothesis": None, "candidates": [], "horizon": horizon, "skip": skip,
     }
     if outcome:
-        plan["hypothesis"] = {"statement": f"公式数值越高的股票，未来 {horizon} 个交易日越可能{result}同期其他股票。", "mechanism": "由用户提供公式，没有填写机制。",
-                              "falsify": f"RankIC 方向不为{'正' if outcome == 'higher' else '负'}、强度不足或样本外不成立。"}
-        plan["candidates"] = [{"name": "manual", "title": title or "自定义公式", "formula": formula, "logic": "直接检验用户给出的公式。", "role": "candidate",
-                               "direction": 1 if outcome == "higher" else -1, "controls": {}, "source": "用户填写"}]
+        plan["hypothesis"] = {"statement": f"公式数值越高的股票，未来{span}越可能{result}同期其他股票。", "mechanism": mechanism or "由用户提供公式，没有填写机制。",
+                              "falsify": f"RankIC 方向不为{'正' if outcome == 'higher' else '负'}、强度不足{'、剔除任一控制因子后不再显著' if controls else ''}，或样本外不成立。"}
+        plan["candidates"] = [{"name": "manual", "title": title or "自定义公式", "formula": formula, "logic": logic or "直接检验用户给出的公式。", "role": "candidate",
+                               "direction": 1 if outcome == "higher" else -1, "controls": controls or {}, "source": "用户填写"}]
     return plan
 
 
@@ -67,9 +81,8 @@ class RulePlanner:
         if not any(intent[k] for k in ("volume", "price", "volatility")):
             raise PlanError("没有识别出可以计算的现象。目前能理解成交量放大或萎缩、价格上涨、下跌或滞涨、波动大小。"
                             "可以这样写：“放量但涨不动的股票，未来 5 日会跑输吗？”也可以直接填写公式。")
-        horizon = int(answers.get("horizon") or intent["horizon"] or 5)
-        if horizon not in (1, 5, 10, 20):
-            raise PlanError(f"预测期 {horizon} 日暂不支持。请选择 1、5、10 或 20 个交易日。")
+        selected = answers.get("horizon") or intent["horizon"] or 5
+        skip, horizon, span = period(selected)
         lookback = int(answers.get("lookback") or intent["lookback"] or 5)
         if not 2 <= lookback <= 60:
             raise PlanError("回看期须在 2 到 60 个交易日之间。")
@@ -86,8 +99,7 @@ class RulePlanner:
              "问题里用了否定说法，请直接选定你要检验的方向。" if intent["denied"] else
              "方向必须在看到结果之前确定，否则任何结果都能解释成“成立”。"),
             [("lower", "跑输"), ("higher", "跑赢")], outcome, required=True)]
-        choices.append(choice("horizon", "看之后多少个交易日？", "从次日开盘算起，避免用收盘价成交。",
-                              [(1, "1 日"), (5, "5 日"), (10, "10 日"), (20, "20 日")], horizon))
+        choices.append(choice("horizon", "看之后多少个交易日？", "从次日开盘算起，避免用收盘价成交。", PERIODS, selected))
         if intent["price"] or intent["volatility"]:
             choices.append(choice("lookback", "用过去多少日衡量价格？" if intent["price"] else "用过去多少日衡量波动？",
                                   "窗口越短越灵敏，也越容易受单日噪声影响。",
@@ -100,13 +112,13 @@ class RulePlanner:
         plan = {
             "status": "ready" if outcome else "needs_input", "source": self.source, "question": question,
             "intent": {**intent, "horizon": horizon, "lookback": lookback}, "choices": choices,
-            "hypothesis": None, "candidates": [], "horizon": horizon,
+            "hypothesis": None, "candidates": [], "horizon": horizon, "skip": skip,
             "notes": [f"问题提到的“{'、'.join(intent['ignored'])}”没有用上：当前数据没有对应字段或规则。"] if intent["ignored"] else [],
         }
         if outcome:
             result = "跑赢" if outcome == "higher" else "跑输"
             plan["hypothesis"] = {
-                "statement": f"{condition}的股票，未来 {horizon} 个交易日会{result}同期其他股票。",
+                "statement": f"{condition}的股票，未来{span}会{result}同期其他股票。",
                 "mechanism": MECHANISM.get((intent["volume"], intent["price"]), "没有预设机制，本轮只检验是否存在稳定的排序关系。"),
                 "falsify": f"RankIC 方向不为{'正' if outcome == 'higher' else '负'}、强度不足、样本外不成立"
                            + ("，或合并条件并不比单个条件多出信息，都算不支持。" if intent["volume"] and intent["price"] else "，都算不支持。"),
@@ -133,11 +145,11 @@ class RulePlanner:
             parts.append(item("volatility", "波动水平", spread if intent["volatility"] == "high" else f"1 - {spread}", "按近期日收益的标准差排序。"))
         if volume and price:
             controls = {"只看成交量": volume, "只看价格": price}
-            parts.append(item("joint", "量价同时满足", f"{volume} * {price}", "两个排名相乘，只有两个条件都明显时分数才高。", controls=controls))
+            parts.append(item("joint", "量价同时满足", f"{volume} * {price}", "将两项排名相乘，两个条件同时明显时因子值较高。", controls=controls))
             if intent["price"] == "weak":
                 parts.append(item("upper_shadow", "放量且冲高回落" if intent["volume"] == "surge" else "缩量且冲高回落",
                                   f"{volume} * rank((high - close) / (high - low))",
-                                  "换一种方式衡量“涨不动”：当天冲高后收在低位。", controls={"只看成交量": volume}))
+                                  "以当日冲高后收于低位衡量滞涨。", controls={"只看成交量": volume}))
             else:
                 smooth = f"rank(ts_mean(volume, 3) / ts_mean(volume, {base}))"
                 smooth = smooth if intent["volume"] == "surge" else f"(1 - {smooth})"
@@ -162,26 +174,28 @@ class LLMPlanner:
         self.llm = llm
         self.source = llm.label
 
-    def plan(self, question: str, answers: dict, *, fields: list[str], related: list[dict], hint: str | None = None) -> dict:
-        horizon = int(answers.get("horizon") or parse_question(question)["horizon"] or 5)
+    def plan(self, question: str, answers: dict, *, fields: list[str], related: list[dict], hint: str | None = None, extra: dict[str, str] | None = None) -> dict:
+        selected = answers.get("horizon") or parse_question(question)["horizon"] or 5
+        skip, horizon, _ = period(selected)
         thesis = HypothesisAgent(self.llm).run(question, horizon=horizon, answers=answers, related=related, hint=hint)
         outcome = answers.get("outcome") or thesis["outcome"]
         choices = [
             choice("outcome", "你预期这类股票之后相对其他股票表现如何？", "模型给出的方向需要你确认。看到结果后再改方向，等于换了一个假设。",
                    [("lower", "跑输"), ("higher", "跑赢")], outcome, required=True),
-            choice("horizon", "看之后多少个交易日？", "从次日开盘算起。", [(1, "1 日"), (5, "5 日"), (10, "10 日"), (20, "20 日")], horizon),
+            choice("horizon", "看之后多少个交易日？", "从次日开盘算起。", PERIODS, selected),
         ]
         plan = {"status": "ready" if outcome else "needs_input", "source": self.source, "question": question, "intent": {"horizon": horizon},
-                "choices": choices, "hypothesis": None, "candidates": [], "horizon": horizon, "notes": []}
+                "choices": choices, "hypothesis": None, "candidates": [], "horizon": horizon, "skip": skip, "notes": []}
         if not outcome:
             return plan
         plan["hypothesis"] = {k: thesis[k] for k in ("statement", "mechanism", "falsify")}
         direction = 1 if outcome == "higher" else -1
-        agent = FormulaAgent(self.llm)
+        agent, extra = FormulaAgent(self.llm), extra or {}
+        fields = [f"{name}（{extra[name]}）" if name in extra else name for name in fields]
         drafts = agent.run(plan["hypothesis"], outcome=outcome, horizon=horizon, fields=fields, related=related)
-        broken = [d for d in drafts if not validate_formula(d["formula"])["ok"]]
+        broken = [d for d in drafts if not validate_formula(d["formula"], extra)["ok"]]
         if broken:  # One repair round. Whatever is still illegal is kept and shown as rejected.
-            errors = [{**d, "error": validate_formula(d["formula"])["error"]} for d in broken]
+            errors = [{**d, "error": validate_formula(d["formula"], extra)["error"]} for d in broken]
             repaired = agent.repair(errors, fields=fields)
             plan["repairs"] = [{"formula": e["formula"], "error": e["error"]} for e in errors]
             drafts = [d for d in drafts if d not in broken] + (repaired or broken)
