@@ -105,7 +105,7 @@ export function homePage(root, catalog, actions, status) {
   root.replaceChildren(el("div", { class: "wrap home" },
     el("section", { class: "top" },
       el("h1", {}, "用历史数据", el("em", {}, "检验选股假设")),
-      el("p", {}, "面向课题研究者与个人量化初学者的因子检验工具。", el("mark", {}, "无需编写代码，内置 A 股日线，可接入自有数据与 AI 模型。"))),
+      el("p", {}, "面向量化初学者的因子研究实践平台。", el("mark", {}, "无需编写代码，从一条选股假设出发，完成一次规范的因子检验。"))),
     el("div", { class: "desk" },
       el("section", { class: "maker", "aria-labelledby": "maker-title" },
         el("h2", { id: "maker-title" }, "开始一次检验"),
