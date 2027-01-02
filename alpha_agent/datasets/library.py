@@ -49,12 +49,6 @@ BUILT_IN = {
         "source": "securities-js/market-data（CC BY 4.0），截取区间并统一列名。",
         "file": "us8_daily.csv",
     },
-    "sample": {
-        "name": "旧版合成样本（v0.1）", "kind": "synthetic",
-        "about": "20 个虚构标的、120 日。生成时植入了较强的 5 日价格反转，成交量为随机噪声。",
-        "caution": "仅用于复现 v0.1 的结果。其 RankIC 0.2–0.4 来自植入的反转，与成交量无关。",
-        "file": "ohlcv_sample.csv",
-    },
 }
 
 
