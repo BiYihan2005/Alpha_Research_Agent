@@ -28,7 +28,7 @@ export function portfolioBlock(run, r) {
     table(["区间", "组合", ...["累计收益", "年化收益", "年化超额", "年化波动", "夏普比率", "最大回撤"].map(right)],
       parts.flatMap(([name, p]) => [row(name, "所选组", p.portfolio, p.excess_annual), row(name, "等权基准", p.market, null)])),
     el("p", { class: "note" }, parts.map(([name, p]) => `${name}平均持有 ${Math.round(p.size)} 个标的，每期换手率 ${percent(p.turnover)}`).join("；"),
-      "。未模拟滑点、停牌、涨跌停和融券限制。", parts.length < 2 ? "样本外检验未进行，故不显示样本外净值。" : ""));
+      `。未模拟滑点${run.dataset.noun === "币种" ? "" : "、停牌、涨跌停"}和融券限制。`, parts.length < 2 ? "样本外检验未进行，故不显示样本外净值。" : ""));
 }
 
 export function regressionBlock(run, r) {

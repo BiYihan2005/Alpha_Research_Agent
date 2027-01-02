@@ -83,7 +83,7 @@ function setupAsk() {
   $("dataset").value = "cn30";
   $("dataset").onchange = $("source").onchange = () => { invalidate(); describeChoice(); };
   $("question").oninput = invalidate;
-  if (!$("blank").hasChildNodes()) drawBlank();
+  drawBlank();
   if (!$("question").value) fillMode("blank");
   $("by-blank").onclick = () => { invalidate(); fillMode("blank"); };
   $("by-formula").onclick = () => { invalidate(); fillMode("formula"); $("own-formula").focus(); };
@@ -98,11 +98,17 @@ function setupAsk() {
 }
 
 // The sentence is written into the same text box the free form uses.
-let sentence = () => "";
+let sentence = () => "", line = null, called = null;
+const noun = () => state.status.datasets.find((d) => d.id === $("dataset").value)?.noun ?? ($("dataset").value === "api-binance" ? "币种" : "股票");
 function drawBlank() {
-  const line = blank(() => { invalidate(); $("question").value = sentence(); });
+  if (called === noun()) return;
+  const kept = line?.values();
+  called = noun();
+  line = blank(() => { invalidate(); $("question").value = sentence(); }, noun());
+  if (kept) line.fill(kept);
   sentence = line.text;
-  $("blank").replaceChildren(line.node, el("p", { class: "note" }, "“跑赢”指收益高于同期全部样本股票的平均水平。市场整体下跌时，跌幅较小同样属于跑赢。"));
+  if ($("by-blank").getAttribute("aria-pressed") === "true") $("question").value = sentence();
+  $("blank").replaceChildren(line.node, el("p", { class: "note" }, `“跑赢”指收益高于同期全部样本${noun()}的平均水平。市场整体下跌时，跌幅较小同样属于跑赢。`));
 }
 
 function fillMode(mode) {
@@ -120,10 +126,11 @@ function ownRequest() {
   const lines = $("own-controls").value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => l.split(/[=＝]/).map((s) => s.trim()));
   if (!formula) return { error: "请填写因子公式。" };
   if (lines.some((l) => l.length !== 2 || !l[0] || !l[1])) return { error: "控制因子每行一个，写作“名称 = 公式”。" };
-  return { question: `“${title}”能否预测股票的后续相对收益？`, formula, title, controls: Object.fromEntries(lines) };
+  return { question: `“${title}”能否预测${noun()}的后续相对收益？`, formula, title, controls: Object.fromEntries(lines) };
 }
 
 function describeChoice() {
+  drawBlank();
   const data = state.status.datasets.find((d) => d.id === $("dataset").value);
   const source = state.status.sources.find((s) => s.id === $("source").value);
   drawQuick();
@@ -138,7 +145,7 @@ function describeChoice() {
 function drawQuick() {
   const { offline, sources } = state.status, model = sources.find((s) => s.id === "llm");
   $("quick").replaceChildren(
-    el("button", { type: "button", onclick: () => offline ? location.hash = "data" : modelDialog() }, model ? `AI 模型：${model.label}` : "接入 AI 模型"),
+    el("button", { type: "button", onclick: () => offline ? location.hash = "data" : modelDialog() }, model ? `AI ${model.label}` : "接入 AI 模型"),
     el("button", { type: "button", onclick: () => offline ? location.hash = "data" : marketDialog() }, "接入行情接口"),
     el("label", { class: "file act outline" }, "导入 CSV", el("input", { type: "file", accept: ".csv,.txt,.tsv,.xlsx,.xls,text/csv", onchange: importCsv })));
 }
@@ -187,7 +194,7 @@ function drawConnections() {
   const order = [...names[1]].sort((x, y) => (y.market === "A 股") - (x.market === "A 股"));
   $("connections").replaceChildren(...[
     offline ? el("p", { class: "hint" }, "当前程序以离线模式启动，AI 模型与行情接口已停用。请关闭启动窗口，重新双击“启动本地预览.command”，或运行 ", el("code", {}, "python scripts/serve.py"), "，随后刷新本页。") : null,
-    port("AI 模型接口", model, model ? `当前使用 ${model.label}。模型仅提出假设与公式，结论由固定规则判定。` : "接入后，可由模型将研究想法转换为假设与公式。使用自有 Key，费用由所选服务商收取。",
+    port("AI 模型接口", model, model ? `当前使用${model.label}。模型仅提出假设与公式，结论由固定规则判定。` : "接入后，可由模型将研究想法转换为假设与公式。使用自有 Key，费用由所选服务商收取。",
       names[0].map((p) => row(p.label, null, open("填写 Key", () => modelDialog(p.id)))), model ? open("更换或断开", () => modelDialog()) : null),
     port("行情接口", loaded.length, loaded.length ? loaded.map((d) => `${d.name.replace("真实行情：", "")}，${d.start} 至 ${d.end}`).join("；") : "获取指定标的的日线数据，各接口均按官方文档格式接入。",
       order.map((m) => row(m.label, `${m.market}${m.key ? "" : "，无需 Key"}${m.browser === false && transport.mode !== "server" ? "，仅限本机版" : ""}`, open(m.key ? "填写 Key" : "获取", () => marketDialog(m.id))))),
@@ -769,6 +776,7 @@ function askModel(run) {
   const button = el("button", { onclick: () => busy(button, "模型正在看失败原因…", async () => {
     const reply = await call("next", { run_id: run.run_id, ask_model: true });
     if (reply.error) return complain(reply.error);
+    if (!reply.suggestions.some((s) => s.id.startsWith("model_"))) return toast("模型没有提出新的建议。");
     state.run = { ...run, suggestions: reply.suggestions };
     drawRun();
   }) }, "让模型再提几条建议");
