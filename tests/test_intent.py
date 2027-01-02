@@ -4,6 +4,7 @@ import pytest
 
 from alpha_agent.research.intent import parse_question
 from alpha_agent.research.planner import PlanError, RulePlanner
+from alpha_agent.service import ResearchService
 
 READ = [
     ("放量但涨不动的股票，未来 5 日会跑输吗？", "surge", "weak", "lower"),
@@ -43,3 +44,11 @@ def test_both_conditions_reach_the_formula():
 
 def test_condition_without_data_is_reported():
     assert "创新高" in RulePlanner().plan("放量创新高的股票会继续涨吗", {})["notes"][0]
+
+
+@pytest.mark.parametrize("feature", ["跌幅较大", "涨幅较大", "波动较小", "波动较大", "放量滞涨", "放量上涨", "放量下跌", "缩量上涨", "缩量下跌"])
+def test_the_sentence_means_the_same_for_coins(feature):
+    """The page writes 币种 instead of 股票 when crypto prices are chosen."""
+    plans = [ResearchService().call("plan", {"question": f"过去 10 日{feature}的{noun}，未来 20 日会跑输其他{noun}吗？", "dataset": "cn30"}) for noun in ("股票", "币种")]
+    stock, coin = [(p["status"], p["horizon"], p["choices"], [c["formula"] for c in p["candidates"]]) for p in plans]
+    assert stock[:2] == ("ready", 20) and stock == coin
