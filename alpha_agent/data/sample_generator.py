@@ -1,4 +1,4 @@
-"""Generate reproducible sample OHLCV panel data."""
+"""Small made-up price files for the tests."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 
-def generate_sample_data(path: str | Path = "data_sample/ohlcv_sample.csv", days: int = 120, assets: int = 20, seed: int = 42) -> Path:
+def generate_sample_data(path: str | Path, days: int = 120, assets: int = 20, seed: int = 42) -> Path:
     """Generate long-format OHLCV data with mild price/volume structure."""
     rng = np.random.default_rng(seed)
     out = Path(path)
@@ -51,7 +51,3 @@ def generate_sample_data(path: str | Path = "data_sample/ohlcv_sample.csv", days
             )
     pd.DataFrame(rows).to_csv(out, index=False)
     return out
-
-
-if __name__ == "__main__":
-    print(generate_sample_data())
